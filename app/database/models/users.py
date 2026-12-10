@@ -5,7 +5,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.database.models.base import Base
 
 
-class UsersRoles(str, enum.Enum):
+class UsersRoles(enum.StrEnum):
     ADMIN = 'admin'
     USER = 'user'
 

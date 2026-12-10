@@ -18,10 +18,14 @@ def base_url():
     server.shutdown()
 
 
+def opener() -> urllib.request.OpenerDirector:
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def get_json(base_url: str, path: str):
     request = urllib.request.Request(base_url + path)
     try:
-        with urllib.request.urlopen(request) as response:
+        with opener().open(request) as response:
             body = json.loads(response.read().decode("utf-8"))
             return response.status, body, dict(response.headers)
     except urllib.error.HTTPError as error:
@@ -102,7 +106,7 @@ def test_openapi_json_is_served(base_url):
 
 
 def test_xlsx_report_is_binary(base_url):
-    with urllib.request.urlopen(base_url + "/reconciliations/1/report?format=xlsx") as response:
+    with opener().open(base_url + "/reconciliations/1/report?format=xlsx") as response:
         assert response.status == 200
         data = response.read()
 

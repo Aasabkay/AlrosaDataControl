@@ -1,3 +1,5 @@
+import { useState } from 'react'
+
 import { api } from '../api'
 import { Loading, ErrorNote, Panel } from '../components/ui'
 import { useApi } from '../hooks/useApi'
@@ -7,14 +9,24 @@ import { useLatestRun } from '../hooks/useLatestRun'
 export default function Report() {
   const { runId } = useLatestRun()
   const { data: report, loading, error } = useApi(
-    runId ? `/reconciliations/${runId}` : null
+    runId ? `/reconciliations/${runId}/summary` : null
   )
+  const [downloadError, setDownloadError] = useState(null)
 
   if (loading) return <Loading />
   if (error) return <ErrorNote message={error} />
-  if (!report) return <p className="muted">Свёр ещё не было.</p>
+  if (!report) return <p className="muted">Сверок ещё не было.</p>
 
   const summary = report.summary
+
+  async function download(format, filename) {
+    setDownloadError(null)
+    try {
+      await api.download(`/reconciliations/${runId}/report?format=${format}`, filename)
+    } catch (downloadFailure) {
+      setDownloadError(downloadFailure.message)
+    }
+  }
 
   return (
     <>
@@ -22,23 +34,24 @@ export default function Report() {
         title="Отчёт о сверке"
         actions={
           <div className="controls">
-            <a
+            <button
               className="button-like"
-              href={`${api.baseUrl}/reconciliations/${runId}/report?format=xlsx`}
+              type="button"
+              onClick={() => download('xlsx', `report_${runId}.xlsx`)}
             >
               Скачать XLSX
-            </a>
-            <a
+            </button>
+            <button
               className="button-like secondary"
-              href={`${api.baseUrl}/reconciliations/${runId}/report?format=json`}
-              target="_blank"
-              rel="noreferrer"
+              type="button"
+              onClick={() => download('json', `report_${runId}.json`)}
             >
               JSON
-            </a>
+            </button>
           </div>
         }
       >
+        {downloadError && <ErrorNote message={downloadError} />}
         <dl className="kv">
           <div className="kv-row">
             <dt>Организация</dt>

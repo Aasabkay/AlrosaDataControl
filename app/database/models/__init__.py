@@ -7,9 +7,18 @@ from app.database.models.issues import Issue, IssueRef
 from app.database.models.users import Users
 
 __all__ = [
-    "Base",
-    "Source", "ImportBatch", "RawRow", "SourceRecord",
-    "Asset", "ReconciliationRun",
-    "Issue", "IssueRef",
-    "StatusSynonym", "AssetType", "AssetTypeAlias", "ColumnAlias", "Users"
+                                              "Asset",
+                                              "AssetType",
+                                              "AssetTypeAlias",
+                                              "Base",
+                                              "ColumnAlias",
+                                              "ImportBatch",
+                                              "Issue",
+                                              "IssueRef",
+                                              "RawRow",
+                                              "ReconciliationRun",
+                                              "Source",
+                                              "SourceRecord",
+                                              "StatusSynonym",
+                                              "Users"
 ]

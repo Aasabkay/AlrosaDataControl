@@ -60,7 +60,7 @@ def parse_file(path: Path, source_id: int, batch_id: int, rules: Rules):
             if field:
                 data[field] = value
 
-        raw = dict(zip(header[:header_len], cells))
+        raw = dict(zip(header[:header_len], cells, strict=False))
 
         record, row_issues = normalize_row(data, row_ref, rules, raw)
         records.append(record)
@@ -76,7 +76,7 @@ def parse_file(path: Path, source_id: int, batch_id: int, rules: Rules):
     issues.extend(conflict_issues)
     issues.extend(dup_issues)
 
-    parent_excluded, parent_issues = resolve_parents(records, excluded, rejected_cells, row_status, RowStatus)
+    _parent_excluded, parent_issues = resolve_parents(records, excluded, rejected_cells, row_status, RowStatus)
     issues.extend(parent_issues)
 
 

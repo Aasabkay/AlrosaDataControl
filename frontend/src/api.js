@@ -55,6 +55,31 @@ export const api = {
 
   upload: (path, formData) => request(path, { method: 'POST', body: formData }),
 
+  download: async (path, filename) => {
+    const headers = new Headers()
+    const token = getToken()
+    if (token) headers.set('Authorization', `Bearer ${token}`)
+
+    const response = await fetch(`${BASE_URL}${path}`, { headers })
+    if (response.status === 401 && token) {
+      clearToken()
+      window.dispatchEvent(new Event('auth:unauthorized'))
+    }
+    if (!response.ok) {
+      throw new Error(`Ошибка API (${response.status}): ${response.statusText}`)
+    }
+
+    const blob = await response.blob()
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = filename
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(url)
+  },
+
   register: (login, password) =>
     request('/auth/register', {
       method: 'POST',

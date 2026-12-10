@@ -143,7 +143,7 @@ def _fill_notes(
 
 
 def _add_match_notes(assets: list[AssetRow], groups: list[AssetGroup]) -> None:
-    for asset, group in zip(assets, groups):
+    for asset, group in zip(assets, groups, strict=False):
         if group.match_status == MatchStatus.AMBIGUOUS:
             note = "неоднозначное сопоставление"
         elif group.match_status == MatchStatus.ONLY_IN_SOURCE:
@@ -240,11 +240,34 @@ def _format_date(value: date | None) -> str:
     return value.strftime("%d.%m.%Y") if value else "—"
 
 
+MAX_CELL_LENGTH = 32767
+FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n", "\x00")
+
+
+def sanitize_cell(value):
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        return value
+    cleaned = "".join(
+        char for char in value
+        if char in "\t\n\r" or ord(char) >= 32
+    )
+    cleaned = cleaned[:MAX_CELL_LENGTH]
+    if cleaned.startswith(FORMULA_PREFIXES):
+        return "'" + cleaned
+    return cleaned
+
+
+def _append(sheet, row) -> None:
+    sheet.append([sanitize_cell(value) for value in row])
+
+
 def _append_section(sheet, title: str, rows: list[tuple]) -> None:
-    sheet.append((title, ""))
+    _append(sheet, (title, ""))
     sheet.cell(row=sheet.max_row, column=1).font = Font(bold=True)
     for row in rows:
-        sheet.append(row)
+        _append(sheet, row)
 
 
 def _write_summary_sheet(sheet, report: Report) -> None:
@@ -261,7 +284,7 @@ def _write_summary_sheet(sheet, report: Report) -> None:
         ),
         ("Комиссия", ", ".join(meta.commission) or "—"),
     ])
-    sheet.append(("", ""))
+    _append(sheet, ("", ""))
 
     _append_section(sheet, "Классификация ошибок", [
         ("Всего активов", summary.assets_total),
@@ -273,10 +296,10 @@ def _write_summary_sheet(sheet, report: Report) -> None:
         ("Пропуски и статусы", summary.missing_or_status),
         ("Расхождения", summary.mismatches),
     ])
-    sheet.append(("", ""))
+    _append(sheet, ("", ""))
 
     _append_section(sheet, "По кодам ошибок", list(summary.by_code.items()))
-    sheet.append(("", ""))
+    _append(sheet, ("", ""))
 
     _append_section(
         sheet,
@@ -298,10 +321,10 @@ def _write_assets_sheet(sheet, report: Report) -> None:
         "Серийный номер", "Тип", "Местоположение", "Состояние",
         "Ответственный", "Источники", "Примечания",
     ]
-    sheet.append(headers)
+    _append(sheet, headers)
 
     for asset in report.assets:
-        sheet.append([
+        _append(sheet, [
             asset.name,
             asset.manufacturer,
             asset.model,
@@ -333,14 +356,14 @@ def _write_issues_sheet(sheet, report: Report) -> None:
         "Категория", "Код", "Критичность", "Поле", "Сообщение",
         "Значения по источникам", "Подсказка", "Строки", "Актив",
     ]
-    sheet.append(headers)
+    _append(sheet, headers)
 
     for issue in report.issues:
         refs = "; ".join(
             f"источник {ref.source_id}, строка {ref.row_number}"
             for ref in issue.refs
         )
-        sheet.append([
+        _append(sheet, [
             issue.category.value,
             issue.code.value,
             issue.severity.value,

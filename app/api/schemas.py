@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, field_validator
 
 
 class SourceInputSchema(BaseModel):
@@ -72,8 +72,22 @@ class ReconciliationOutputSchema(BaseModel):
     issues_total: int
 
 class UserRegister(BaseModel):
-    login: str
-    password: str
+    login: str = Field(min_length=1, max_length=100)
+    password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("login", "password")
+    @classmethod
+    def not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Логин и пароль не должны быть пустыми")
+        return value
+
+    @field_validator("login")
+    @classmethod
+    def no_spaces(cls, value: str) -> str:
+        if any(char.isspace() for char in value):
+            raise ValueError("Логин не должен содержать пробелов")
+        return value
 
 class Token(BaseModel):
     access_token: str

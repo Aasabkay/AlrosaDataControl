@@ -11,7 +11,7 @@ def rules():
 
 values = ["Рабочая станция", "Вид оборудования", "Сер. №", "S/N", "Материально ответственное лицо"]
 exp = ["рабочая станция", "вид оборудования", "сер", "s/n", "материально ответственное лицо"]
-@pytest.mark.parametrize("value, expected", list(zip(values, exp)))
+@pytest.mark.parametrize("value, expected", list(zip(values, exp, strict=True)))
 def test_normalize_key(value: str, expected: str):
     normalized_value = normalize_key(value)
     assert normalized_value == expected

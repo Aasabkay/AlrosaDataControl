@@ -17,27 +17,26 @@ async def main() -> None:
     columns_toml = tomllib.loads((RULES_DIR / "columns.toml").read_text(encoding="utf-8"))
     types_toml = tomllib.loads((RULES_DIR / "asset_types.toml").read_text(encoding="utf-8"))
 
-    async with SessionLocal() as session:
-        async with session.begin():
-            await session.execute(delete(AssetTypeAlias))
-            await session.execute(delete(AssetType))
-            await session.execute(delete(StatusSynonym))
-            await session.execute(delete(ColumnAlias))
+    async with SessionLocal() as session, session.begin():
+        await session.execute(delete(AssetTypeAlias))
+        await session.execute(delete(AssetType))
+        await session.execute(delete(StatusSynonym))
+        await session.execute(delete(ColumnAlias))
 
-            session.add_all(
-                StatusSynonym(synonym=s, canonical=canonical)
-                for canonical, synonyms in statuses_toml.items()
-                for s in [canonical, *synonyms]
-            )
-            session.add_all(
-                ColumnAlias(alias=alias, field=field)
-                for field, aliases in columns_toml.items()
-                for alias in aliases
-            )
-            for name, info in types_toml.items():
-                asset_type = AssetType(name=name, category=info["category"])
-                asset_type.aliases = [AssetTypeAlias(alias=a) for a in info["aliases"]]
-                session.add(asset_type)
+        session.add_all(
+            StatusSynonym(synonym=s, canonical=canonical)
+            for canonical, synonyms in statuses_toml.items()
+            for s in [canonical, *synonyms]
+        )
+        session.add_all(
+            ColumnAlias(alias=alias, field=field)
+            for field, aliases in columns_toml.items()
+            for alias in aliases
+        )
+        for name, info in types_toml.items():
+            asset_type = AssetType(name=name, category=info["category"])
+            asset_type.aliases = [AssetTypeAlias(alias=a) for a in info["aliases"]]
+            session.add(asset_type)
 
     print("Справочники наполнены:",
           f"статусы: {sum(len(v) + 1 for v in statuses_toml.values())},",

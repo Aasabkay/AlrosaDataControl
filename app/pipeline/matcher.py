@@ -111,7 +111,7 @@ def match_records(records: list[NormalizedRecord]) -> list[AssetGroup]:
     for record in leftovers:
         groups.append(
             AssetGroup(
-                asset_key="UNKNOWN",
+                asset_key=f"UNKNOWN-{record.ref.batch_id}-{record.ref.row_number}",
                 records=[record],
                 match_status=MatchStatus.ONLY_IN_SOURCE,
             )

@@ -12,7 +12,7 @@ import {
   severityLabel,
   severityTone,
 } from '../components/ui'
-import { useApi } from '../hooks/useApi'
+import { usePaged } from '../hooks/usePaged'
 import { useLatestRun } from '../hooks/useLatestRun'
 
 const CATEGORY_OPTIONS = [
@@ -42,13 +42,21 @@ export default function Issues({ onOpenAsset }) {
   if (code) params.set('code', code)
   const query = params.toString()
 
-  const { data: issues, loading, error } = useApi(
-    runId ? `/reconciliations/${runId}/issues${query ? `?${query}` : ''}` : null
+  const {
+    items: issues,
+    total: issuesTotal,
+    loading,
+    error,
+    loadMore,
+    hasMore,
+  } = usePaged(
+    runId ? `/reconciliations/${runId}/issues/page${query ? `?${query}` : ''}` : null,
+    100,
   )
 
   return (
     <Panel
-      title={issues ? `Ошибки (${issues.length})` : 'Ошибки'}
+      title={issuesTotal !== null ? `Ошибки (${issues.length} из ${issuesTotal})` : 'Ошибки'}
       actions={
         <div className="controls">
           <select value={category} onChange={(event) => setCategory(event.target.value)}>
@@ -135,6 +143,12 @@ export default function Issues({ onOpenAsset }) {
             ))}
           </tbody>
         </table>
+      )}
+
+      {hasMore && (
+        <button className="button-like secondary" type="button" onClick={loadMore} disabled={loading}>
+          {loading ? 'Загрузка…' : 'Показать ещё'}
+        </button>
       )}
     </Panel>
   )

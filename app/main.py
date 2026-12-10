@@ -5,11 +5,13 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routers import main_router
+from app.config import validate_config
 from app.database.session import engine
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    validate_config()
     yield
     await engine.dispose()
 

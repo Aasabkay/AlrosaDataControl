@@ -16,6 +16,26 @@ EXCLUDED_CODES = {
     IssueCode.NO_PARENT, IssueCode.DUP_IN_SOURCE,
 }
 
+FIELD_LIMITS = {
+    "inventory_number": 50,
+    "serial_number": 100,
+    "name": 300,
+    "asset_type": 100,
+    "category": 20,
+    "manufacturer": 200,
+    "model": 200,
+    "status": 50,
+    "status_raw": 100,
+    "responsible_person": 200,
+    "location": 500,
+}
+
+
+def _clip(value, limit: int):
+    if isinstance(value, str) and len(value) > limit:
+        return value[:limit]
+    return value
+
 
 async def create_source(session: AsyncSession, source: Source) -> Source:
     session.add(source)
@@ -57,15 +77,20 @@ async def save_import(session: AsyncSession, batch_id: int, path: Path,
     for record in result.records:
         session.add(SourceRecord(
             batch_id=batch_id, row_number=record.ref.row_number,
-            inventory_number=record.inventory_number,
-            serial_number=record.serial_number,
-            name=record.name, asset_type=record.asset_type,
-            category=str(record.category) if record.category else None,
-            manufacturer=record.manufacturer, model=record.model,
-            specs=record.specs, status=record.status,
-            status_raw=record.status_raw,
-            responsible_person=record.responsible_person,
-            location=record.location,
+            inventory_number=_clip(record.inventory_number, FIELD_LIMITS["inventory_number"]),
+            serial_number=_clip(record.serial_number, FIELD_LIMITS["serial_number"]),
+            name=_clip(record.name, FIELD_LIMITS["name"]),
+            asset_type=_clip(record.asset_type, FIELD_LIMITS["asset_type"]),
+            category=_clip(str(record.category) if record.category else None,
+                             FIELD_LIMITS["category"]),
+            manufacturer=_clip(record.manufacturer, FIELD_LIMITS["manufacturer"]),
+            model=_clip(record.model, FIELD_LIMITS["model"]),
+            specs=record.specs,
+            status=_clip(record.status, FIELD_LIMITS["status"]),
+            status_raw=_clip(record.status_raw, FIELD_LIMITS["status_raw"]),
+            responsible_person=_clip(record.responsible_person,
+                                    FIELD_LIMITS["responsible_person"]),
+            location=_clip(record.location, FIELD_LIMITS["location"]),
             commissioning_date=record.commissioning_date,
             raw=record.raw,
         ))
