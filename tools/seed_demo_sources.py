@@ -14,13 +14,12 @@ DEMO_SOURCES = [
 
 
 async def main() -> None:
-    async with SessionLocal() as session:
-        async with session.begin():
-            existing = set((await session.execute(select(Source.name))).scalars())
+    async with SessionLocal() as session, session.begin():
+        existing = set((await session.execute(select(Source.name))).scalars())
 
-            for name, description in DEMO_SOURCES:
-                if name not in existing:
-                    session.add(Source(name=name, description=description))
+        for name, description in DEMO_SOURCES:
+            if name not in existing:
+                session.add(Source(name=name, description=description))
 
 
 if __name__ == "__main__":

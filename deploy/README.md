@@ -1,7 +1,8 @@
 # Развёртывание на VPS — alrosadatacontrol.top
 
 Стек: **Postgres 18 + FastAPI (uvicorn) + nginx** (статика фронтенда и прокси на API).
-Node на сервере не нужен: `frontend/dist` собран заранее и лежит в репозитории.
+Node на сервере не нужен: `frontend/dist` собирается на машине разработчика
+и копируется на сервер (`frontend/dist` в git не хранится).
 
 Всё, что нужно серверу: Docker + docker compose, открытые порты 80/443.
 
@@ -42,17 +43,52 @@ ufw allow 22/tcp && ufw allow 80/tcp && ufw allow 443/tcp && ufw --force enable
 
 ## 3. Запуск приложения
 
+Порядок важен: nginx поднимается только с готовым TLS-сертификатом, а статику
+фронтенда нужно собрать до первого `up`.
+
 ```bash
 git clone https://github.com/Aasabkay/AlrosaDataControl.git alrosa
 cd alrosa
 ```
 
+**3.1. Конфигурация**
+
 ```bash
 cp deploy/.env.example deploy/.env
-nano deploy/.env          # ОБЯЗАТЕЛЬНО сменить DB_PASSWORD
+nano deploy/.env          # ОБЯЗАТЕЛЬНО сменить DB_PASSWORD и JWT_SECRET
 ```
 
-В `deploy/.env` же задаётся шапка отчёта: `REPORT_ORGANIZATION`, `REPORT_RESPONSIBLE`.
+Там же задаются лимит попыток входа (`LOGIN_MAX_ATTEMPTS`, `LOGIN_WINDOW_SECONDS`),
+флаг `ALLOW_SELF_REGISTRATION` и шапка отчёта (`REPORT_ORGANIZATION`,
+`REPORT_RESPONSIBLE`, `REPORT_PERIOD_START`, `REPORT_PERIOD_END`, `REPORT_COMMISSION`).
+
+**3.2. Сертификат (до первого запуска nginx)**
+
+```bash
+mkdir -p deploy/certbot/conf deploy/certbot/www
+
+docker run --rm -p 80:80 \
+  -v "$PWD/deploy/certbot/conf:/etc/letsencrypt" \
+  certbot/certbot certonly --standalone \
+  -d alrosadatacontrol.top -d www.alrosadatacontrol.top \
+  --email <ваша почта> --agree-tos --no-eff-email
+```
+
+Если порт 80 занят (например, уже идёт `docker compose up`), сначала остановите
+стек: `docker compose -f deploy/docker-compose.prod.yml down`.
+
+**3.3. Статика фронтенда**
+
+На машине с Node 20+ (серверу Node не нужен):
+
+```bash
+cd frontend && npm ci && npm run build && cd ..
+rsync -a --delete frontend/dist/ root@<IP VPS>:/root/alrosa/frontend/dist/
+```
+
+Либо, если Node есть на сервере: `cd frontend && npm ci && npm run build`.
+
+**3.4. Запуск стека**
 
 ```bash
 docker compose -f deploy/docker-compose.prod.yml up -d --build
@@ -62,16 +98,16 @@ docker compose -f deploy/docker-compose.prod.yml up -d --build
 
 ```bash
 docker compose -f deploy/docker-compose.prod.yml ps
-curl -s http://localhost/health          # {"status":"ok"}
+curl -sI http://localhost/            # 301 + Location: https://alrosadatacontrol.top/
+curl -sk https://localhost/health     # {"status":"ok"}
 ```
 
-Открыть в браузере: `http://alrosadatacontrol.top` (или `http://<IP>` — тоже работает).
-Swagger API: `http://alrosadatacontrol.top/docs`.
+Открыть в браузере: `https://alrosadatacontrol.top`.
+Swagger API: `https://alrosadatacontrol.top/docs`.
 
 Миграции Alembic и наполнение справочников выполняет `entrypoint.sh` контейнера `api`
-при каждом старте — отдельно ничего запускать не нужно. Там же создаются три
+при каждом старте - отдельно ничего запускать не нужно. Там же создаются три
 демо-источника, если их ещё нет.
-
 ---
 
 ## 3.1. Демо-сценарий (проверка, что всё живо)
@@ -119,29 +155,31 @@ python -c "import secrets; print(secrets.token_hex(32))"
 
 ## 4. HTTPS (Let's Encrypt)
 
-nginx уже отдаёт `/.well-known/acme-challenge/` из `deploy/certbot/www`,
-поэтому сертификат выпускается без остановки сайта.
+`deploy/nginx.conf` уже содержит два сервера: порт 80 отдаёт 301 на https
+(кроме `/.well-known/acme-challenge/`), порт 443 — сайт с HSTS,
+`X-Content-Type-Options`, `X-Frame-Options` и `Referrer-Policy`.
+Сертификат должен существовать до первого запуска nginx: сначала выпускаем его
+на остановленном nginx (standalone-режим), затем поднимаем стек.
 
 ```bash
 # из корня репозитория (папка alrosa)
-mkdir -p deploy/certbot/www deploy/certbot/conf
+mkdir -p deploy/certbot/conf deploy/certbot/www
 
-docker run --rm \
+docker run --rm -p 80:80 \
   -v "$PWD/deploy/certbot/conf:/etc/letsencrypt" \
-  -v "$PWD/deploy/certbot/www:/var/www/certbot" \
-  certbot/certbot certonly --webroot -w /var/www/certbot \
+  certbot/certbot certonly --standalone \
   -d alrosadatacontrol.top -d www.alrosadatacontrol.top \
   --email <ваша почта> --agree-tos --no-eff-email
+
+docker compose -f deploy/docker-compose.prod.yml up -d --build
 ```
 
-Затем в `deploy/nginx.conf` **раскомментировать блок `server { listen 443 ssl; ... }`**
-(он в конце файла) и перезапустить nginx:
+Проверка:
 
 ```bash
-docker compose -f deploy/docker-compose.prod.yml restart nginx
+curl -I http://alrosadatacontrol.top      # 301, Location: https://...
+curl -I https://alrosadatacontrol.top     # 200 + strict-transport-security
 ```
-
-Проверка: `https://alrosadatacontrol.top`.
 
 Продление (сертификат на 90 дней) — добавить в `crontab -e`:
 
@@ -151,15 +189,58 @@ docker compose -f deploy/docker-compose.prod.yml restart nginx
 
 ---
 
-## 5. Обновление версии
+## 4.1. Резервное копирование и восстановление
+
+`frontend/dist` в git не хранится: на сервер он попадает сборкой (см. раздел 5).
 
 ```bash
-cd alrosa
-git pull
+# бэкап БД и загрузок, хранение 14 дней, каталог /opt/alrosa-backups
+tools/backup.sh
+```
+
+Скрипт читает `deploy/.env` (`DB_USER`, `DB_NAME`), делает `pg_dump` с
+`--clean --if-exists`, архивирует `/app/uploads`, проверяет архивы `gzip -t`
+и удаляет копии старше `RETENTION_DAYS` (по умолчанию 14).
+
+Ежедневный запуск по расписанию:
+
+```
+30 2 * * * cd /root/alrosa && tools/backup.sh >> /var/log/alrosa-backup.log 2>&1
+```
+
+Восстановление на чистую БД:
+
+```bash
+tools/restore.sh /opt/alrosa-backups/alrosa_db_20261210_023000.sql.gz
+tools/restore.sh /opt/alrosa-backups/alrosa_db_20261210_023000.sql.gz \
+    /opt/alrosa-backups/alrosa_uploads_20261210_023000.tar.gz
+```
+
+Скрипт печатает контрольные суммы записей (`users=`, `runs=`, `batches=`)
+после восстановления и перезапускает `api`. Перед восстановлением сделайте
+свежий бэкап: дамп перезаписывает текущую БД.
+
+---
+
+## 5. Обновление версии
+
+Фронтенд собирается вне сервера, чтобы не ставить Node на VPS:
+
+```bash
+# на машине разработчика
+cd frontend && npm ci && npm run build
+rsync -a --delete frontend/dist/ root@<IP VPS>:/root/alrosa/frontend/dist/
+```
+
+```bash
+# на сервере
+cd alrosa && git pull
 docker compose -f deploy/docker-compose.prod.yml up -d --build
 ```
 
-`frontend/dist` обновляется вместе с `git pull` — nginx подхватывает новую статику сразу.
+nginx отдаёт статику из смонтированного `../frontend/dist`, поэтому после
+`rsync` достаточно `docker compose ... exec -T nginx nginx -s reload`.
+Если Node на сервере есть, сборку можно делать и там: `cd frontend && npm ci && npm run build`.
 
 ---
 
@@ -173,14 +254,14 @@ docker compose -f deploy/docker-compose.prod.yml logs -f nginx
 # перезапуск
 docker compose -f deploy/docker-compose.prod.yml restart api
 
-# бэкап базы
-docker compose -f deploy/docker-compose.prod.yml exec -T db \
-  pg_dump -U alrosa_user alrosa_assets > backup_$(date +%F).sql
+# бэкап базы и загрузок (ретеншен 14 дней)
+tools/backup.sh
 ```
 
 Данные лежат в docker-томах `deploy_pgdata` и `deploy_uploads-data`
 (имена с префиксом проекта). `docker compose down` их не удаляет;
 `down -v` — **удаляет**, использовать осторожно.
+
 
 ---
 
@@ -193,4 +274,4 @@ docker compose -f deploy/docker-compose.prod.yml exec -T db \
 | `502` и в логах api `connection refused` к db | не совпал пароль: `DB_PASSWORD` в `deploy/.env`; после смены — `down` и `up` (том с прежним паролем) |
 | Ошибка `password authentication failed` после смены пароля | старый том хранит старый пароль: `docker compose ... down -v` (данные пропадут) или `ALTER USER` в psql |
 | Certbot: `Timeout during connect` | порт 80 закрыт фаерволом / DNS ещё не указывает на сервер |
-| Пустая страница, в консоли 404 на `/assets/...` | не закоммичен `frontend/dist` — на сервере сделать `git pull` |
+| Пустая страница, в консоли 404 на `/assets/...` | на сервере нет собранного `frontend/dist` — повторить раздел 5 (`npm run build` + `rsync`) |

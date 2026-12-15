@@ -8,6 +8,7 @@ from app.database.models import Users
 from app.database.models.users import UsersRoles
 from app.database.repositories.users import check_user_exists, add_user
 from app.database.session import SessionLocal
+import contextlib
 
 
 async def create_admin():
@@ -28,7 +29,5 @@ async def create_admin():
 
 
 if __name__ == '__main__':
-    try:
+    with contextlib.suppress(KeyboardInterrupt):
         asyncio.run(create_admin())
-    except KeyboardInterrupt:
-        pass

@@ -59,7 +59,7 @@ async def test_reconciliation_run_saves_assets_and_issues(session):
     )).scalar_one()
     second_record.location = "Офис 999"
 
-    rules = await load_rules_from_db(session)
+    await load_rules_from_db(session)
     batch_ids = [batch.id for batch in batches]
     loaded = await load_batches(session, batch_ids)
 
@@ -111,7 +111,7 @@ async def test_run_issues_are_readable_back(session):
     )).scalar_one()
     second_record.location = "Офис 999"
 
-    rules = await load_rules_from_db(session)
+    await load_rules_from_db(session)
     loaded = await load_batches(session, [batch.id for batch in batches])
     records = [
         record_from_db(record, batch.source.id)

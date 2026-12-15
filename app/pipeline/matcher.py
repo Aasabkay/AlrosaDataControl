@@ -3,6 +3,7 @@ from rapidfuzz import fuzz
 from app.domain.schemas import AssetGroup, MatchMethod, MatchStatus, NormalizedRecord
 
 FUZZY_SCORE_CUTOFF = 85
+UNKNOWN_ASSET_PREFIX = "UNKNOWN-"
 
 AMBIGUITY_DELTA = 5
 
@@ -111,7 +112,7 @@ def match_records(records: list[NormalizedRecord]) -> list[AssetGroup]:
     for record in leftovers:
         groups.append(
             AssetGroup(
-                asset_key="UNKNOWN",
+                asset_key=f"{UNKNOWN_ASSET_PREFIX}{record.ref.batch_id}-{record.ref.row_number}",
                 records=[record],
                 match_status=MatchStatus.ONLY_IN_SOURCE,
             )

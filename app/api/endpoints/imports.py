@@ -37,7 +37,7 @@ async def import_file(session: sessionDepends , file: UploadFile, source_id: int
     if source_id not in source_ids:
         raise HTTPException(status_code=404, detail=f"Источника с ID: {source_id} не существует")
 
-    original_name = file.filename or "unnamed"
+    original_name = (file.filename or "unnamed")[:500]
     stored_name = f"{uuid.uuid4().hex}{ext}"
 
     batch = await create_batch(session, source_id, original_name, stored_name)
@@ -59,7 +59,13 @@ async def import_file(session: sessionDepends , file: UploadFile, source_id: int
             await f.write(chunk)
 
     rules = await load_rules_from_db(session)
-    result = parse_file(path, source_id, batch.id, rules)
+    try:
+        result = parse_file(path, source_id, batch.id, rules)
+    except Exception as error:
+        await session.rollback()
+        path.unlink(missing_ok=True)
+        raise HTTPException(status_code=422,
+                            detail=f"Файл не удалось разобрать: {error}") from error
 
     counts = await save_import(session, batch.id, path, result)
     await session.commit()
@@ -100,6 +106,9 @@ async def get_import_batch(session: sessionDepends, batch_id: int) -> GetImports
 
 @imports_router.get("/{batch_id}/log", summary="Журнал загрузки", status_code=status.HTTP_200_OK)
 async def get_batch_log(session: sessionDepends, batch_id: int) -> list[GetImportsLogsSchema]:
+    if await get_batch(session, batch_id) is None:
+        raise HTTPException(status_code=404, detail=f"Файл с batch_id: {batch_id} не найден")
+
     log = await get_import_log(session, batch_id)
 
     results = []
@@ -114,6 +123,9 @@ async def get_batch_log(session: sessionDepends, batch_id: int) -> list[GetImpor
 
 @imports_router.get("/{batch_id}/issues", summary="Журнал ошибок", status_code=status.HTTP_200_OK)
 async def get_import_batch_issues(session: sessionDepends, batch_id: int) -> list[GetImportsIssuesSchema]:
+    if await get_batch(session, batch_id) is None:
+        raise HTTPException(status_code=404, detail=f"Файл с batch_id: {batch_id} не найден")
+
     issues = await get_batch_issues(session, batch_id)
 
     results = []

@@ -68,19 +68,35 @@ export default function Upload({ onOpenLog, onOpenDashboard }) {
     }
   }
 
+  async function waitForRun(runId) {
+    const deadline = Date.now() + 5 * 60 * 1000
+    while (Date.now() < deadline) {
+      const state = await api.get(`/reconciliations/${runId}/status`)
+      if (state.status === 'done') return state
+      if (state.status === 'failed') {
+        throw new Error(`Сверка ${runId} завершилась с ошибкой`)
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1000))
+    }
+    throw new Error(`Сверка ${runId} идёт дольше 5 минут, проверьте дашборд позже`)
+  }
+
   async function handleReconcile() {
     setRunning(true)
     setRunError(null)
     setRunResult(null)
 
     try {
-      const data = await api.post('/reconciliations/', {
+      const accepted = await api.post('/reconciliations/', {
         batch_ids: latestBySource.map((batch) => batch.id),
       })
-
-
-      const report = await api.get(`/reconciliations/${data.run_id}`)
-      setRunResult({ ...data, issues_total: report.summary.issues_total })
+      await waitForRun(accepted.run_id)
+      const report = await api.get(`/reconciliations/${accepted.run_id}/summary`)
+      setRunResult({
+        run_id: accepted.run_id,
+        assets_total: report.summary.assets_total,
+        issues_total: report.summary.issues_total,
+      })
     } catch (requestError) {
       setRunError(requestError.message)
     } finally {

@@ -95,8 +95,15 @@ def test_record_without_keys_goes_to_unknown_group():
 
     assert len(groups) == 1
     group = groups[0]
-    assert group.asset_key == "UNKNOWN"
+    assert group.asset_key == "UNKNOWN-1-1"
     assert group.match_status == MatchStatus.ONLY_IN_SOURCE
+
+
+def test_unknown_groups_have_unique_keys():
+    groups = match_records([make_rec(1, 1), make_rec(1, 2), make_rec(2, 3)])
+
+    keys = [group.asset_key for group in groups]
+    assert len(set(keys)) == len(groups) == 3
 
 
 def test_same_name_with_different_inventory_gives_two_groups():

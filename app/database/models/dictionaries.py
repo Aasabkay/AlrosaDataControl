@@ -36,6 +36,14 @@ class AssetTypeAlias(Base):
     asset_type: Mapped[AssetType] = relationship(back_populates="aliases")
 
 
+class FormatRule(Base):
+    __tablename__ = "format_rule"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    key: Mapped[str] = mapped_column(String(100), unique=True)
+    pattern: Mapped[str] = mapped_column(String(500))
+
+
 class ColumnAlias(Base):
 
     __tablename__ = "column_alias"

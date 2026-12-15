@@ -1,4 +1,4 @@
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta, UTC
 
 import pwdlib
 from fastapi import HTTPException
@@ -26,7 +26,7 @@ def verify_password(plain_password, hashed_password) -> bool:
     return pwd_context.verify(plain_password, hashed_password)
 
 def create_access_token(user_id: int, user_role: str) -> str:
-    expires_in = datetime.now(timezone.utc) + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+    expires_in = datetime.now(UTC) + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
 
     payload = {"sub": str(user_id), "role": user_role, "exp": expires_in}
     return jwt.encode(payload, JWT_SECRET, algorithm=ALGORITHM)
@@ -42,10 +42,10 @@ async def get_current_user(token: str = Depends(oauth2_scheme),
         payload = jwt.decode(token, JWT_SECRET, algorithms=[ALGORITHM])
         user_id = int(payload['sub'])
     except (JWTError, KeyError, ValueError):
-        raise credentials_exception
+        raise credentials_exception from None
 
     user = await get_user(session=session, user_id=user_id)
-    if not user:
+    if not user or not user.is_active:
         raise credentials_exception
     return user
 

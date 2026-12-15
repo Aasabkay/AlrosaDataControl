@@ -49,8 +49,8 @@ def record_from_db(record: SourceRecord, source_id: int) -> NormalizedRecord:
     )
 
 
-async def create_run(session: AsyncSession) -> ReconciliationRun:
-    run = ReconciliationRun(status="done")
+async def create_run(session: AsyncSession, status: str = "done") -> ReconciliationRun:
+    run = ReconciliationRun(status=status)
     session.add(run)
     await session.flush()
     return run

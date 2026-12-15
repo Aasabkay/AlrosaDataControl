@@ -55,7 +55,7 @@ def load_rules(rules_dir: Path = Path(__file__).resolve().parent) -> Rules:
             try:
                 category = AssetCategory(info["category"])
             except ValueError:
-                raise ValueError(f"This type of category doesn't exist: {info["category"]}")
+                raise ValueError(f"This type of category doesn't exist: {info["category"]}") from None
 
             aliases: list = info["aliases"]
             asset_types_aliases = build_lookup({key: aliases})
@@ -70,7 +70,7 @@ def load_rules(rules_dir: Path = Path(__file__).resolve().parent) -> Rules:
             try:
                 re.compile(value)
             except re.error:
-                raise ValueError(f"This format doesn't exist: {value}")
+                raise ValueError(f"This format doesn't exist: {value}") from None
 
             parsed_formats[key] = re.compile(value)
 

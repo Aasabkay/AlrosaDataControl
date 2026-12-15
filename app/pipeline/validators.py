@@ -96,7 +96,7 @@ def build_names(records: list[NormalizedRecord], excluded: set[int]) -> dict[str
     for r in records:
         if not r.name or r.category not in (AssetCategory.ENDPOINT, AssetCategory.NETWORK):
             continue
-        is_excluded = True if r.ref.row_number in excluded else False
+        is_excluded = r.ref.row_number in excluded
         key = normalize_key(r.name)
         if key in names and not names[key][1]:
             continue

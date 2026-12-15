@@ -12,6 +12,7 @@ import {
   severityTone,
 } from '../components/ui'
 import { useApi } from '../hooks/useApi'
+import { usePaged } from '../hooks/usePaged'
 import { useLatestRun } from '../hooks/useLatestRun'
 
 const FIELDS = [
@@ -28,9 +29,14 @@ const FIELDS = [
 
 export default function Assets({ selectedAssetKey }) {
   const { runId } = useLatestRun()
-  const { data: assets, loading, error } = useApi(
-    runId ? `/reconciliations/${runId}/assets` : null
-  )
+  const {
+    items: assets,
+    total: assetsTotal,
+    loading,
+    error,
+    loadMore,
+    hasMore,
+  } = usePaged(runId ? `/reconciliations/${runId}/assets` : null, 200)
   const [selectedKey, setSelectedKey] = useState(null)
 
 
@@ -46,7 +52,7 @@ export default function Assets({ selectedAssetKey }) {
 
   return (
     <>
-      <Panel title="Активы">
+      <Panel title={assetsTotal !== null ? `Активы (${assets.length} из ${assetsTotal})` : 'Активы'}>
         {loading && <Loading />}
         {error && <ErrorNote message={error} />}
 
@@ -81,6 +87,12 @@ export default function Assets({ selectedAssetKey }) {
               ))}
             </tbody>
           </table>
+        )}
+
+        {hasMore && (
+          <button className="button-like secondary" type="button" onClick={loadMore} disabled={loading}>
+            {loading ? 'Загрузка…' : 'Показать ещё'}
+          </button>
         )}
       </Panel>
 
