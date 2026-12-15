@@ -64,6 +64,11 @@ async def login(session: sessionDepends, form_data: OAuth2PasswordRequestForm = 
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
                             detail="Incorrect login or password")
 
+    if not user.is_active:
+        rate_limit.register_failure(login_value)
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Пользователь заблокирован")
+
     rate_limit.reset(login_value)
     access_token = create_access_token(user.id, user.role)
 

@@ -1,4 +1,6 @@
+import asyncio
 import io
+import logging
 from collections import OrderedDict
 from datetime import date
 
@@ -7,12 +9,14 @@ from sqlalchemy import select
 from starlette import status
 
 from app.api.dependencies import sessionDepends, roleDepends
-from app.api.schemas import (ReconciliationInputSchema,
-                             ReconciliationOutputSchema)
+from app.api.schemas import (ReconciliationAcceptedSchema,
+                             ReconciliationInputSchema,
+                             ReconciliationStatusSchema)
 from app.config import (REPORT_COMMISSION, REPORT_ORGANIZATION,
                         REPORT_PERIOD_END, REPORT_PERIOD_START,
                         REPORT_RESPONSIBLE)
 from app.database.models import ReconciliationRun
+from app.database.session import SessionLocal
 from app.database.repositories.reconciliations import (create_run, get_run,
                                                        group_from_db,
                                                        issue_from_db,
@@ -32,6 +36,8 @@ reconciliations_router = APIRouter(prefix="/reconciliations", tags=["Сверк�
 
 REPORT_CACHE_SIZE = 4
 _report_cache: OrderedDict[int, Report] = OrderedDict()
+_background_tasks: set[asyncio.Task] = set()
+logger = logging.getLogger(__name__)
 
 
 def _parse_period(value: str | None) -> date | None:
@@ -99,9 +105,49 @@ def _issue_matches(issue, ref_to_asset: dict, category: str | None,
     return True
 
 
-@reconciliations_router.post("/", status_code=status.HTTP_201_CREATED,
-                             response_model=ReconciliationOutputSchema,
-                             summary="Запустить сверку по загрузкам")
+async def _execute_run(run_id: int, batch_ids: list[int],
+                        source_ids: set[int]) -> None:
+    try:
+        async with SessionLocal() as session:
+            run = await get_run(session, run_id)
+            if run is None:
+                return
+            run.status = "running"
+            await session.commit()
+
+            batches = await load_batches(session, batch_ids)
+            records = [
+                record_from_db(record, batch.source.id)
+                for batch in batches
+                for record in batch.records
+            ]
+            groups = match_records(records)
+            issues = run_detectors(groups, expected_source_ids=source_ids)
+            record_map = {
+                (record.batch_id, record.row_number): record
+                for batch in batches
+                for record in batch.records
+            }
+
+            await save_run(session, run, groups, issues, record_map)
+            run.status = "done"
+            await session.commit()
+        _report_cache.pop(run_id, None)
+    except Exception:
+        logger.exception("Reconciliation run %s failed", run_id)
+        try:
+            async with SessionLocal() as session:
+                run = await get_run(session, run_id)
+                if run is not None:
+                    run.status = "failed"
+                    await session.commit()
+        except Exception:
+            logger.exception("Cannot mark run %s failed", run_id)
+
+
+@reconciliations_router.post("/", status_code=status.HTTP_202_ACCEPTED,
+                             response_model=ReconciliationAcceptedSchema,
+                             summary="Запустить сверку по загрузкам (фоновая)")
 async def run_reconciliation(session: sessionDepends,
                              payload: ReconciliationInputSchema):
     batch_ids = list(dict.fromkeys(payload.batch_ids))
@@ -113,26 +159,27 @@ async def run_reconciliation(session: sessionDepends,
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                             detail=f"Загрузки не найдены: {missing}")
 
-    records = [
-        record_from_db(record, batch.source.id)
-        for batch in batches
-        for record in batch.records
-    ]
-    groups = match_records(records)
-    issues = run_detectors(groups, expected_source_ids={batch.source.id for batch in batches})
-
-    record_map = {
-        (record.batch_id, record.row_number): record
-        for batch in batches
-        for record in batch.records
-    }
-
-    run = await create_run(session)
-    counts = await save_run(session, run, groups, issues, record_map)
-    counts["issues_total"] = len(await load_run_issues(session, run.id))
+    source_ids = {batch.source.id for batch in batches}
+    run = await create_run(session, status="pending")
     await session.commit()
+    await session.refresh(run)
 
-    return ReconciliationOutputSchema(run_id=run.id, status=run.status, **counts)
+    task = asyncio.create_task(_execute_run(run.id, batch_ids, source_ids))
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+
+    return ReconciliationAcceptedSchema(run_id=run.id, status=run.status)
+
+
+@reconciliations_router.get("/{run_id}/status", status_code=status.HTTP_200_OK,
+                            response_model=ReconciliationStatusSchema,
+                            summary="Статус фоновой сверки")
+async def get_reconciliation_status(session: sessionDepends, run_id: int):
+    run = await get_run(session, run_id)
+    if run is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail=f"Сверка с run_id {run_id} не найдена")
+    return ReconciliationStatusSchema(run_id=run.id, status=run.status)
 
 
 async def _load_report(session, run_id: int, use_cache: bool = True,
@@ -145,6 +192,9 @@ async def _load_report(session, run_id: int, use_cache: bool = True,
     if run is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                             detail=f"Сверка с run_id {run_id} не найдена")
+    if run.status in {"pending", "running"}:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail=f"Сверка {run_id} ещё не завершена (статус: {run.status})")
 
     assets = await load_run_assets(session, run_id)
     issues_rows = await load_run_issues(session, run_id)

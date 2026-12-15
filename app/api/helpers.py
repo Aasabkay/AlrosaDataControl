@@ -45,7 +45,7 @@ async def get_current_user(token: str = Depends(oauth2_scheme),
         raise credentials_exception from None
 
     user = await get_user(session=session, user_id=user_id)
-    if not user:
+    if not user or not user.is_active:
         raise credentials_exception
     return user
 

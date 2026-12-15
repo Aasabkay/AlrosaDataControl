@@ -4,7 +4,9 @@ import { useApi } from '../hooks/useApi'
 import { useLatestRun } from '../hooks/useLatestRun'
 
 export default function Dashboard() {
-  const { runId, loading: runLoading, error: runError } = useLatestRun()
+  const {
+    runId, latest, running, loading: runLoading, error: runError,
+  } = useLatestRun()
   const { data: report, loading, error } = useApi(
     runId ? `/reconciliations/${runId}` : null
   )
@@ -12,7 +14,15 @@ export default function Dashboard() {
 
   if (runLoading || loading) return <Loading />
   if (runError || error) return <ErrorNote message={runError ?? error} />
-  if (!report) return <Empty>Свёр ещё не было — загрузите файлы и запустите сверку.</Empty>
+  if (!report && running) {
+    return (
+      <p className="muted">
+        Сверка выполняется в фоне: прогон {latest.run_id}, статус {latest.status}.
+        Страница обновится автоматически.
+      </p>
+    )
+  }
+  if (!report) return <Empty>Сверок ещё не было — загрузите файлы и запустите сверку.</Empty>
 
   const summary = report.summary
   const maxCount = Math.max(1, ...Object.values(summary.by_code))

@@ -94,3 +94,44 @@ class Token(BaseModel):
     token_type: str = "bearer"
 
 
+class UserOut(BaseModel):
+    id: int
+    login: str
+    role: str
+    is_active: bool
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class UserCreate(UserRegister):
+    role: str = "user"
+
+
+class UserUpdate(BaseModel):
+    role: str | None = None
+    is_active: bool | None = None
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class PasswordReset(BaseModel):
+    password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("password")
+    @classmethod
+    def not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Пароль не должен быть пустым")
+        return value
+
+
+class ReconciliationAcceptedSchema(BaseModel):
+    run_id: int
+    status: str
+
+
+class ReconciliationStatusSchema(BaseModel):
+    run_id: int
+    status: str
+
+

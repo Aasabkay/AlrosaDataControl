@@ -152,7 +152,7 @@ def test_report_xlsx_has_three_sheets_and_diff(tmp_path):
     write_report_xlsx(path, report)
 
     workbook = load_workbook(path)
-    assert workbook.sheetnames == ["Сводка", "Активы", "Ошибки"]
+    assert workbook.sheetnames == ["Сводка", "Активы", "Ошибки", "Акт"]
 
     assets = workbook["Активы"]
     assert assets["A1"].value == "Наименование"

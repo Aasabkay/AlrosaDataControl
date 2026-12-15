@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react'
 
-import { api, getToken } from './api'
+import { api, currentRole, getToken } from './api'
 import Dashboard from './pages/Dashboard'
 import Upload from './pages/Upload'
 import ImportLog from './pages/ImportLog'
 import Issues from './pages/Issues'
 import Assets from './pages/Assets'
 import Report from './pages/Report'
+import Users from './pages/Users'
+import Rules from './pages/Rules'
 import Auth from './pages/Auth'
 
 const TABS = [
@@ -16,6 +18,8 @@ const TABS = [
   { id: 'issues', label: 'Ошибки' },
   { id: 'assets', label: 'Активы' },
   { id: 'report', label: 'Отчёт' },
+  { id: 'users', label: 'Пользователи', adminOnly: true },
+  { id: 'rules', label: 'Справочники', adminOnly: true },
 ]
 
 export default function App() {
@@ -44,6 +48,9 @@ export default function App() {
     return <Auth onAuthenticated={() => setAuthenticated(true)} />
   }
 
+  const isAdmin = currentRole() === 'admin'
+  const tabs = TABS.filter((item) => !item.adminOnly || isAdmin)
+
   return (
     <>
       <header className="app-header">
@@ -52,7 +59,7 @@ export default function App() {
           <span className="subtitle">прототип контроля данных об ИТ-оборудовании</span>
         </div>
         <nav className="tabs">
-          {TABS.map((item) => (
+          {tabs.map((item) => (
             <button
               key={item.id}
               type="button"
@@ -84,6 +91,8 @@ export default function App() {
         {tab === 'issues' && <Issues onOpenAsset={openAsset} />}
         {tab === 'assets' && <Assets selectedAssetKey={assetKey} />}
         {tab === 'report' && <Report />}
+        {tab === 'users' && isAdmin && <Users />}
+        {tab === 'rules' && isAdmin && <Rules />}
       </main>
     </>
   )

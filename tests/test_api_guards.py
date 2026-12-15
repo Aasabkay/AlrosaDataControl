@@ -219,8 +219,8 @@ def test_rate_limit_sweeps_expired_keys(monkeypatch):
     assert len(rate_limit._attempts) == rate_limit._SWEEP_EVERY
 
 
-def _auth_headers(client):
-    login_name = f"guard-{os.getpid()}-{secrets.token_hex(4)}"
+def _headers_for_role(client, role):
+    login_name = f"guard-{role}-{os.getpid()}-{secrets.token_hex(4)}"
     password = "guard_password_1"
 
     async def create_user():
@@ -230,7 +230,7 @@ def _auth_headers(client):
             async with maker() as session, session.begin():
                 session.add(Users(login=login_name,
                                   hashed_password=hash_password(password),
-                                  role=UsersRoles.USER.value))
+                                  role=role))
         finally:
             await engine.dispose()
 
@@ -238,6 +238,19 @@ def _auth_headers(client):
     token = client.post("/auth/login",
                         data={"username": login_name, "password": password}).json()["access_token"]
     return {"Authorization": f"Bearer {token}"}
+
+
+def _auth_headers(client):
+    return _headers_for_role(client, UsersRoles.ADMIN.value)
+
+
+def test_plain_user_forbidden_on_data_endpoints(client):
+    headers = _headers_for_role(client, UsersRoles.USER.value)
+
+    for path in ("/sources/", "/imports/", "/reconciliations/",
+                 "/reconciliations/1/issues/page", "/users/"):
+        response = client.get(path, headers=headers)
+        assert response.status_code == 403, path
 
 
 def test_page_limit_out_of_bounds(client):

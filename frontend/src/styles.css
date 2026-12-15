@@ -476,3 +476,69 @@ a.button-like.secondary {
 .logout {
   margin-left: 16px;
 }
+
+
+/* Формы реквизитов и правила форматов */
+button.button-like {
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+button.button-like.secondary {
+  background: #ffffff;
+  color: var(--accent);
+}
+
+button.button-like:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.meta-form,
+.rules-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.meta-form label,
+.rules-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.meta-form input,
+.meta-form select,
+.rules-form input,
+.data select,
+.data input[type='password'],
+.data input[type='text'] {
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #ffffff;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.inline-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.rules-form input {
+  font-family: Consolas, 'Courier New', monospace;
+}

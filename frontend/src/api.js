@@ -15,6 +15,18 @@ export function clearToken() {
   localStorage.removeItem(TOKEN_KEY)
 }
 
+export function currentRole() {
+  const token = getToken()
+  if (!token) return null
+  try {
+    const part = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
+    const payload = JSON.parse(atob(part))
+    return payload.role ?? null
+  } catch {
+    return null
+  }
+}
+
 async function request(path, options = {}) {
   const headers = new Headers(options.headers)
   const token = getToken()
@@ -54,6 +66,20 @@ export const api = {
     }),
 
   upload: (path, formData) => request(path, { method: 'POST', body: formData }),
+
+  put: (path, body) =>
+    request(path, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+
+  patch: (path, body) =>
+    request(path, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
 
   download: async (path, filename) => {
     const headers = new Headers()
