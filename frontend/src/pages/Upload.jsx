@@ -7,7 +7,12 @@ import { useApi } from '../hooks/useApi'
 
 
 export default function Upload({ onOpenLog, onOpenDashboard }) {
-  const { data: sources, loading, error } = useApi('/sources/')
+  const {
+    data: sources,
+    loading,
+    error,
+    reload: reloadSources,
+  } = useApi('/sources/')
   const {
     data: batches,
     loading: batchesLoading,
@@ -15,6 +20,9 @@ export default function Upload({ onOpenLog, onOpenDashboard }) {
   } = useApi('/imports/')
 
   const [sourceId, setSourceId] = useState(null)
+  const [newSourceName, setNewSourceName] = useState('')
+  const [creatingSource, setCreatingSource] = useState(false)
+  const [sourceError, setSourceError] = useState(null)
   const [file, setFile] = useState(null)
   const [sending, setSending] = useState(false)
   const [result, setResult] = useState(null)
@@ -41,6 +49,26 @@ export default function Upload({ onOpenLog, onOpenDashboard }) {
   const sourceName = (id) => {
     const source = sources.find((item) => item.id === id)
     return source ? source.name : `источник ${id}`
+  }
+
+  async function handleCreateSource(event) {
+    event.preventDefault()
+    const name = newSourceName.trim()
+    if (name.length < 4) return
+
+    setCreatingSource(true)
+    setSourceError(null)
+
+    try {
+      const created = await api.post('/sources/', { name })
+      setNewSourceName('')
+      setSourceId(created.id)
+      reloadSources()
+    } catch (requestError) {
+      setSourceError(requestError.message)
+    } finally {
+      setCreatingSource(false)
+    }
   }
 
   async function handleSubmit(event) {
@@ -107,6 +135,31 @@ export default function Upload({ onOpenLog, onOpenDashboard }) {
   return (
     <>
       <Panel title="Загрузка файла источника">
+        <form onSubmit={handleCreateSource} className="upload-form">
+          <label>
+            Новый источник
+            <input
+              type="text"
+              value={newSourceName}
+              maxLength={100}
+              placeholder="Например, Выгрузка CMDB"
+              onChange={(event) => setNewSourceName(event.target.value)}
+            />
+          </label>
+          <button
+            className="primary"
+            type="submit"
+            disabled={creatingSource || newSourceName.trim().length < 4}
+          >
+            {creatingSource ? 'Создание…' : 'Создать источник'}
+          </button>
+        </form>
+        {sourceError && <ErrorNote message={sourceError} />}
+
+        {sources.length === 0 && (
+          <Empty>Источников пока нет - создайте первый, затем загрузите файл.</Empty>
+        )}
+
         <form onSubmit={handleSubmit} className="upload-form">
           <label>
             Источник
@@ -131,7 +184,11 @@ export default function Upload({ onOpenLog, onOpenDashboard }) {
             />
           </label>
 
-          <button className="primary" type="submit" disabled={sending || !file}>
+          <button
+            className="primary"
+            type="submit"
+            disabled={sending || !file || !selectedSourceId}
+          >
             {sending ? 'Загрузка…' : 'Загрузить'}
           </button>
         </form>

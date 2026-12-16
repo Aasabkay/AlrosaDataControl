@@ -1,10 +1,3 @@
-"""performance indexes for reconciliation queries
-
-Revision ID: c4d5e6f7a8b9
-Revises: 9dfce93b004c
-Create Date: 2026-12-10 12:40:00.000000
-
-"""
 from typing import Sequence, Union
 
 from alembic import op

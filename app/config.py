@@ -17,8 +17,8 @@ ALLOW_SELF_REGISTRATION = os.getenv("ALLOW_SELF_REGISTRATION", "false").strip().
 }
 LOGIN_MAX_ATTEMPTS = int(os.getenv("LOGIN_MAX_ATTEMPTS", "5"))
 LOGIN_WINDOW_SECONDS = int(os.getenv("LOGIN_WINDOW_SECONDS", "60"))
-LOGIN_MAX_LENGTH = 100
-PASSWORD_MAX_LENGTH = 128
+LOGIN_MAX_LENGTH = 200
+PASSWORD_MAX_LENGTH = 100
 
 REPORT_ORGANIZATION = os.getenv("REPORT_ORGANIZATION", "")
 REPORT_RESPONSIBLE = os.getenv("REPORT_RESPONSIBLE", "")
@@ -45,4 +45,3 @@ def validate_config() -> None:
             "JWT_SECRET не задан или слишком простой: нужен минимум "
             f"{MIN_SECRET_LENGTH} символов случайной строки в переменной JWT_SECRET"
         )
-

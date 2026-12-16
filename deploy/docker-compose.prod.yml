@@ -32,6 +32,7 @@ services:
       REPORT_PERIOD_START: ${REPORT_PERIOD_START:-}
       REPORT_PERIOD_END: ${REPORT_PERIOD_END:-}
       REPORT_COMMISSION: ${REPORT_COMMISSION:-}
+      DEMO_SEED: ${DEMO_SEED:-0}
     volumes:
       - uploads-data:/app/uploads
 

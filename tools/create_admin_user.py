@@ -1,5 +1,3 @@
-"""Создание администратора. Запуск: python -m tools.create_admin_user"""
-
 import asyncio
 from getpass import getpass
 

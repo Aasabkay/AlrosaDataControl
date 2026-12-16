@@ -51,3 +51,43 @@ def test_case_sample_codes(rules):
 
     assert len(result.records) == 1
     assert result.records[0].name == "ПК-05"
+
+
+HEADER_LINE = (
+    "Наименование;Тип;Производитель;Модель;Инвентарный номер;Серийный номер;"
+    "Технические характеристики;Статус;Ответственный;Место установки;"
+    "Дата ввода в эксплуатацию"
+)
+
+
+def _write_csv(path: Path, name: str) -> Path:
+    row = (
+        f"{name};Рабочая станция;HP;ProDesk 400;ИНВ-001;SN-12345;Intel Core i5;"
+        "В эксплуатации;Иванов И.И.;Офис 101;15.03.2024"
+    )
+    path.write_text(HEADER_LINE + "\n" + row + "\n", encoding="utf-8")
+    return path
+
+
+def test_parser_rejects_file_without_recognized_headers(rules, tmp_path):
+    path = tmp_path / "unknown.csv"
+    path.write_text("колонка1;колонка2\n1;2\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="заголовк"):
+        parse_file(path, 1, 1, rules)
+
+
+def test_parser_accepts_name_of_100_chars(rules, tmp_path):
+    result = parse_file(_write_csv(tmp_path / "ok.csv", "И" * 100), 1, 1, rules)
+    assert len(result.records) == 1
+    assert len(result.records[0].name) == 100
+
+
+def test_parser_rejects_name_of_101_chars(rules, tmp_path):
+    with pytest.raises(ValueError, match="name"):
+        parse_file(_write_csv(tmp_path / "long.csv", "И" * 101), 1, 1, rules)
+
+
+def test_parser_rejects_name_of_170_chars(rules, tmp_path):
+    with pytest.raises(ValueError, match="name"):
+        parse_file(_write_csv(tmp_path / "long170.csv", "И" * 170), 1, 1, rules)

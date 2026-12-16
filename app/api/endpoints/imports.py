@@ -6,6 +6,7 @@ import aiofiles
 from fastapi import APIRouter, UploadFile, HTTPException, Depends
 from fastapi.params import Form
 from starlette import status
+from starlette.concurrency import run_in_threadpool
 
 from app.api.dependencies import sessionDepends, roleDepends
 from app.api.helpers import get_current_user
@@ -65,7 +66,7 @@ async def import_file(session: sessionDepends , file: UploadFile, source_id: int
 
     rules = await load_rules_from_db(session)
     try:
-        result = parse_file(path, source_id, batch.id, rules)
+        result = await run_in_threadpool(parse_file, path, source_id, batch.id, rules)
     except Exception as error:
         await session.rollback()
         path.unlink(missing_ok=True)
