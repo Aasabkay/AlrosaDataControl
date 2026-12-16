@@ -1,22 +1,27 @@
-import asyncio
 import io
 import logging
+import os
+import subprocess
+import sys
 from collections import OrderedDict
 from datetime import date
+from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.orm import selectinload
 from starlette import status
 
 from app.api.dependencies import sessionDepends, roleDepends
+from app.api.helpers import get_current_user
 from app.api.schemas import (ReconciliationAcceptedSchema,
                              ReconciliationInputSchema,
                              ReconciliationStatusSchema)
-from app.config import (REPORT_COMMISSION, REPORT_ORGANIZATION,
+from app.config import (DB_URL, REPORT_COMMISSION, REPORT_ORGANIZATION,
                         REPORT_PERIOD_END, REPORT_PERIOD_START,
                         REPORT_RESPONSIBLE)
-from app.database.models import ReconciliationRun
-from app.database.session import SessionLocal
+from app.database.models import ReconciliationRun, Users
 from app.database.repositories.reconciliations import (create_run, get_run,
                                                        group_from_db,
                                                        issue_from_db,
@@ -36,7 +41,7 @@ reconciliations_router = APIRouter(prefix="/reconciliations", tags=["Сверк�
 
 REPORT_CACHE_SIZE = 4
 _report_cache: OrderedDict[int, Report] = OrderedDict()
-_background_tasks: set[asyncio.Task] = set()
+_background_tasks: set[subprocess.Popen] = set()
 logger = logging.getLogger(__name__)
 
 
@@ -105,10 +110,20 @@ def _issue_matches(issue, ref_to_asset: dict, category: str | None,
     return True
 
 
+def _records_from_batches(batches) -> list:
+    return [
+        record_from_db(record, batch.source.id)
+        for batch in batches
+        for record in batch.records
+    ]
+
+
 async def _execute_run(run_id: int, batch_ids: list[int],
                         source_ids: set[int]) -> None:
+    engine = create_async_engine(DB_URL)
+    session_local = async_sessionmaker(engine, expire_on_commit=False)
     try:
-        async with SessionLocal() as session:
+        async with session_local() as session:
             run = await get_run(session, run_id)
             if run is None:
                 return
@@ -116,11 +131,7 @@ async def _execute_run(run_id: int, batch_ids: list[int],
             await session.commit()
 
             batches = await load_batches(session, batch_ids)
-            records = [
-                record_from_db(record, batch.source.id)
-                for batch in batches
-                for record in batch.records
-            ]
+            records = _records_from_batches(batches)
             groups = match_records(records)
             issues = run_detectors(groups, expected_source_ids=source_ids)
             record_map = {
@@ -132,24 +143,54 @@ async def _execute_run(run_id: int, batch_ids: list[int],
             await save_run(session, run, groups, issues, record_map)
             run.status = "done"
             await session.commit()
-        _report_cache.pop(run_id, None)
     except Exception:
         logger.exception("Reconciliation run %s failed", run_id)
         try:
-            async with SessionLocal() as session:
+            async with session_local() as session:
                 run = await get_run(session, run_id)
                 if run is not None:
                     run.status = "failed"
                     await session.commit()
         except Exception:
             logger.exception("Cannot mark run %s failed", run_id)
+    finally:
+        await engine.dispose()
+
+
+def _launch_run(run_id: int, batch_ids: list[int], source_ids: set[int]) -> None:
+    project_root = Path(__file__).resolve().parents[3]
+    command = [sys.executable, "-m", "app.api.reconciliation_worker",
+               str(run_id),
+               ",".join(map(str, batch_ids)),
+               ",".join(map(str, source_ids))]
+
+    env = dict(os.environ)
+    pythonpath = str(project_root)
+    if env.get("PYTHONPATH"):
+        pythonpath += os.pathsep + env["PYTHONPATH"]
+    env["PYTHONPATH"] = pythonpath
+
+    options: dict = {}
+    if sys.platform == "win32":
+        options["creationflags"] = subprocess.CREATE_NO_WINDOW
+
+    # выбрасываем из набора завершившиеся процессы, чтобы он не рос
+    for process in list(_background_tasks):
+        if process.poll() is not None:
+            _background_tasks.discard(process)
+
+    process = subprocess.Popen(command, cwd=project_root, env=env,
+                               stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, **options)
+    _background_tasks.add(process)
 
 
 @reconciliations_router.post("/", status_code=status.HTTP_202_ACCEPTED,
                              response_model=ReconciliationAcceptedSchema,
                              summary="Запустить сверку по загрузкам (фоновая)")
 async def run_reconciliation(session: sessionDepends,
-                             payload: ReconciliationInputSchema):
+                             payload: ReconciliationInputSchema,
+                             current_user: Users = Depends(get_current_user)):
     batch_ids = list(dict.fromkeys(payload.batch_ids))
     batches = await load_batches(session, batch_ids)
 
@@ -160,15 +201,15 @@ async def run_reconciliation(session: sessionDepends,
                             detail=f"Загрузки не найдены: {missing}")
 
     source_ids = {batch.source.id for batch in batches}
-    run = await create_run(session, status="pending")
+    run = await create_run(session, status="pending", created_by_id=current_user.id)
     await session.commit()
     await session.refresh(run)
 
-    task = asyncio.create_task(_execute_run(run.id, batch_ids, source_ids))
-    _background_tasks.add(task)
-    task.add_done_callback(_background_tasks.discard)
+    _launch_run(run.id, batch_ids, source_ids)
 
-    return ReconciliationAcceptedSchema(run_id=run.id, status=run.status)
+    return ReconciliationAcceptedSchema(run_id=run.id, status=run.status,
+                                        created_by_id=current_user.id,
+                                        created_by_login=current_user.login)
 
 
 @reconciliations_router.get("/{run_id}/status", status_code=status.HTTP_200_OK,
@@ -179,7 +220,10 @@ async def get_reconciliation_status(session: sessionDepends, run_id: int):
     if run is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                             detail=f"Сверка с run_id {run_id} не найдена")
-    return ReconciliationStatusSchema(run_id=run.id, status=run.status)
+    return ReconciliationStatusSchema(
+        run_id=run.id, status=run.status,
+        created_by_id=run.created_by_id,
+        created_by_login=run.created_by.login if run.created_by else None)
 
 
 async def _load_report(session, run_id: int, use_cache: bool = True,
@@ -231,11 +275,15 @@ async def _load_report(session, run_id: int, use_cache: bool = True,
 @reconciliations_router.get("/", status_code=status.HTTP_200_OK,
                             summary="Список прогонов сверки (свежие первыми)")
 async def list_reconciliations(session: sessionDepends):
-    query = select(ReconciliationRun).order_by(ReconciliationRun.id.desc())
+    query = (select(ReconciliationRun)
+             .options(selectinload(ReconciliationRun.created_by))
+             .order_by(ReconciliationRun.id.desc()))
     result = await session.execute(query)
     runs = result.scalars().all()
     return [
-        {"run_id": run.id, "status": run.status, "started_at": run.started_at}
+        {"run_id": run.id, "status": run.status, "started_at": run.started_at,
+         "created_by_id": run.created_by_id,
+         "created_by_login": run.created_by.login if run.created_by else None}
         for run in runs
     ]
 

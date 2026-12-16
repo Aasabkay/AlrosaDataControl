@@ -24,7 +24,8 @@ async def register_user(user_data: UserRegister, session: sessionDepends):
         )
 
     if await check_user_exists(session, user_data.login):
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="User already exists") from None
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="Не удалось создать пользователя") from None
 
     hashed_pass = hash_password(user_data.password)
     user = Users(login=user_data.login, hashed_password=hashed_pass, role=UsersRoles.USER.value)
@@ -34,7 +35,8 @@ async def register_user(user_data: UserRegister, session: sessionDepends):
     except IntegrityError:
         await session.rollback()
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail="User already exists") from None
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Не удалось создать пользователя") from None
 
     return {"user_id": user_id, "user_role": user_role}
 

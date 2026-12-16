@@ -1,10 +1,13 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from starlette import status
 
 from app.api.dependencies import sessionDepends, roleDepends
 from app.api.schemas import SourceInputSchema, SourceOutputSchema
 from app.database.models import Source
-from app.database.repositories.imports import create_source, list_sources
+from app.database.repositories.imports import (count_source_batches,
+                                               create_source, get_source,
+                                               is_source_name_taken,
+                                               list_sources)
 
 sources_router = APIRouter(prefix="/sources",
     tags=["Загрузка, взаимодействие с источниками"],
@@ -22,3 +25,41 @@ async def create_new_source(session: sessionDepends, input_source: SourceInputSc
                     summary="Вывести все источники", status_code=status.HTTP_200_OK)
 async def get_sources(session: sessionDepends):
     return await list_sources(session)
+
+
+@sources_router.put("/{source_id}", response_model=SourceOutputSchema,
+                    summary="Обновить источник", status_code=status.HTTP_200_OK)
+async def update_source(session: sessionDepends, source_id: int,
+                        input_source: SourceInputSchema):
+    source = await get_source(session, source_id)
+    if source is None:
+        raise HTTPException(status_code=404,
+                            detail=f"Источника с ID: {source_id} не существует")
+
+    if await is_source_name_taken(session, input_source.name, exclude_id=source_id):
+        raise HTTPException(status_code=409,
+                            detail=f"Источник с именем {input_source.name!r} уже существует")
+
+    source.name = input_source.name
+    source.description = input_source.description
+    await session.commit()
+    return source
+
+
+@sources_router.delete("/{source_id}", summary="Удалить источник",
+                       status_code=status.HTTP_204_NO_CONTENT)
+async def delete_source(session: sessionDepends, source_id: int):
+    source = await get_source(session, source_id)
+    if source is None:
+        raise HTTPException(status_code=404,
+                            detail=f"Источника с ID: {source_id} не существует")
+
+    batches = await count_source_batches(session, source_id)
+    if batches:
+        raise HTTPException(
+            status_code=409,
+            detail=(f"Нельзя удалить источник: у него есть загрузки ({batches} шт.). "
+                    "Сначала удалите их"))
+
+    await session.delete(source)
+    await session.commit()
