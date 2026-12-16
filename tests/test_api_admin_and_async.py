@@ -298,3 +298,203 @@ def test_format_rules_get_and_validate(client):
     restored = client.put("/rules/formats", json={"formats": formats}, headers=headers)
     assert restored.status_code == 200
     assert client.get("/rules/formats", headers=headers).json()["formats"] == formats
+
+
+def _count_batches() -> int:
+    async def count():
+        from sqlalchemy import func, select
+
+        from app.database.models import ImportBatch
+        engine = create_async_engine(DB_URL, poolclass=NullPool)
+        maker = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with maker() as session:
+                return await session.scalar(select(func.count()).select_from(ImportBatch))
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(count())
+
+
+def _upload(client, headers, source_id: int, csv_text: str):
+    return client.post("/imports/",
+                       files={"file": ("long_name.csv", csv_text.encode("utf-8"), "text/csv")},
+                       data={"source_id": str(source_id)},
+                       headers=headers)
+
+
+def test_import_rejects_overlong_name_with_422(client):
+    headers = _admin_headers(client)
+    source_id = _create_source()
+    header = "Наименование;Тип;Инвентарный номер;Статус"
+
+    ok_csv = header + "\n" + "П" * 100 + ";Рабочая станция;ИНВ-100;в эксплуатации"
+    response = _upload(client, headers, source_id, ok_csv)
+    assert response.status_code == 201, response.text
+
+    batches_before = _count_batches()
+    bad_csv = header + "\n" + "П" * 101 + ";Рабочая станция;ИНВ-101;в эксплуатации"
+    response = _upload(client, headers, source_id, bad_csv)
+    assert response.status_code == 422, response.text
+    assert "101" in response.json()["detail"]
+    assert _count_batches() == batches_before
+
+
+def test_import_rejects_file_with_unknown_headers(client):
+    headers = _admin_headers(client)
+    source_id = _create_source()
+    batches_before = _count_batches()
+
+    bad_csv = "Колонка1;Колонка2;Колонка3\nзначение1;значение2;значение3"
+    response = _upload(client, headers, source_id, bad_csv)
+    assert response.status_code == 422, response.text
+    assert "заголовок" in response.json()["detail"].lower()
+    assert _count_batches() == batches_before
+
+
+def test_import_rejects_xlsx_with_unknown_headers(client):
+    import io
+
+    from openpyxl import Workbook
+
+    headers = _admin_headers(client)
+    source_id = _create_source()
+    batches_before = _count_batches()
+
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["Колонка1", "Колонка2"])
+    sheet.append(["значение1", "значение2"])
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    buffer.seek(0)
+
+    response = client.post("/imports/",
+                           files={"file": ("bad.xlsx", buffer.getvalue(),
+                                           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+                           data={"source_id": str(source_id)},
+                           headers=headers)
+    assert response.status_code == 422, response.text
+    assert _count_batches() == batches_before
+
+
+def test_import_response_contains_created_by(client):
+    login = f"adm-{os.getpid()}-{secrets.token_hex(4)}"
+    password = "admin_password_1"
+    _create_user(login, password, UsersRoles.ADMIN.value)
+    headers = _login(client, login, password)
+    source_id = _create_source()
+
+    csv_text = ("Наименование;Тип;Инвентарный номер;Статус\n"
+                "Сервер;Сервер;ИНВ-200;в эксплуатации")
+    response = _upload(client, headers, source_id, csv_text)
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["created_by_login"] == login
+    assert body["created_by_id"] is not None
+
+    summary = client.get(f"/imports/{body['batch_id']}", headers=headers)
+    assert summary.status_code == 200, summary.text
+    assert summary.json()["created_by_login"] == login
+
+
+def test_reconciliation_response_contains_created_by(client):
+    login = f"adm-{os.getpid()}-{secrets.token_hex(4)}"
+    password = "admin_password_1"
+    _create_user(login, password, UsersRoles.ADMIN.value)
+    headers = _login(client, login, password)
+
+    source_id = _create_source()
+    csv_text = ("Наименование;Тип;Инвентарный номер;Статус\n"
+                "Сервер;Сервер;ИНВ-201;в эксплуатации")
+    upload = _upload(client, headers, source_id, csv_text)
+    assert upload.status_code == 201, upload.text
+
+    response = client.post("/reconciliations/",
+                           json={"batch_ids": [upload.json()["batch_id"]]},
+                           headers=headers)
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert body["created_by_login"] == login
+
+    status_response = client.get(f"/reconciliations/{body['run_id']}/status",
+                                 headers=headers)
+    assert status_response.status_code == 200, status_response.text
+    assert status_response.json()["created_by_login"] == login
+
+
+def _create_source_api(client, headers, name: str) -> int:
+    response = client.post("/sources/", json={"name": name}, headers=headers)
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+def test_update_source(client):
+    headers = _admin_headers(client)
+    source_id = _create_source_api(client, headers, f"old-{secrets.token_hex(4)}")
+
+    response = client.put("/sources/999999", json={"name": "new-name"},
+                          headers=headers)
+    assert response.status_code == 404, response.text
+
+    new_name = f"new-{secrets.token_hex(4)}"
+    response = client.put(f"/sources/{source_id}",
+                          json={"name": new_name, "description": "обновлено"},
+                          headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.json()["name"] == new_name
+    assert response.json()["description"] == "обновлено"
+
+    other_id = _create_source_api(client, headers, f"other-{secrets.token_hex(4)}")
+    response = client.put(f"/sources/{source_id}",
+                          json={"name": _get_source_name(client, headers, other_id)},
+                          headers=headers)
+    assert response.status_code == 409, response.text
+
+
+def _get_source_name(client, headers, source_id: int) -> str:
+    response = client.get("/sources/", headers=headers)
+    assert response.status_code == 200, response.text
+    return next(s["name"] for s in response.json() if s["id"] == source_id)
+
+
+def test_delete_source(client):
+    headers = _admin_headers(client)
+
+    response = client.delete("/sources/999999", headers=headers)
+    assert response.status_code == 404, response.text
+
+    source_id = _create_source_api(client, headers, f"del-{secrets.token_hex(4)}")
+    response = client.delete(f"/sources/{source_id}", headers=headers)
+    assert response.status_code == 204, response.text
+    response = client.put(f"/sources/{source_id}", json={"name": "whatever"},
+                          headers=headers)
+    assert response.status_code == 404, response.text
+
+    source_id = _create_source_api(client, headers, f"busy-{secrets.token_hex(4)}")
+    csv_text = ("Наименование;Тип;Инвентарный номер;Статус\n"
+                "Сервер;Сервер;ИНВ-300;в эксплуатации")
+    upload = _upload(client, headers, source_id, csv_text)
+    assert upload.status_code == 201, upload.text
+    response = client.delete(f"/sources/{source_id}", headers=headers)
+    assert response.status_code == 409, response.text
+
+
+def test_delete_import_batch(client):
+    headers = _admin_headers(client)
+    source_id = _create_source()
+
+    response = client.delete("/imports/999999", headers=headers)
+    assert response.status_code == 404, response.text
+
+    csv_text = ("Наименование;Тип;Инвентарный номер;Статус\n"
+                "Сервер;Сервер;ИНВ-301;в эксплуатации")
+    upload = _upload(client, headers, source_id, csv_text)
+    assert upload.status_code == 201, upload.text
+    batch_id = upload.json()["batch_id"]
+
+    response = client.delete(f"/imports/{batch_id}", headers=headers)
+    assert response.status_code == 204, response.text
+
+    response = client.get(f"/imports/{batch_id}", headers=headers)
+    assert response.status_code == 404, response.text
