@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Ежедневный бэкап AlrosaDataControl: дамп БД + архив загруженных файлов.
-# Запуск на сервере из корня репозитория:  tools/backup.sh
-# Переменные: DB_USER, DB_NAME (или .env рядом с deploy), BACKUP_DIR, RETENTION_DAYS.
 set -euo pipefail
 
 COMPOSE_FILE="${COMPOSE_FILE:-deploy/docker-compose.prod.yml}"

@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Восстановление AlrosaDataControl из бэкапа tools/backup.sh.
-# Запуск: tools/restore.sh /opt/alrosa-backups/alrosa_db_20261210_030000.sql.gz
-# Скрипт перезаписывает текущую БД: перед запуском сделайте свежий бэкап.
 set -euo pipefail
 
 COMPOSE_FILE="${COMPOSE_FILE:-deploy/docker-compose.prod.yml}"

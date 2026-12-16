@@ -82,5 +82,3 @@ def parse_file(path: Path, source_id: int, batch_id: int, rules: Rules):
 
     accepted = [r for r in records if row_status[r.ref.row_number] == RowStatus.ACCEPTED]
     return ParseResult(records=accepted, issues=issues)
-
-

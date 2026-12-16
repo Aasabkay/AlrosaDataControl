@@ -1,8 +1,3 @@
-"""users.is_active and format_rule table
-
-Revision ID: e7f8a9b0c1d2
-Revises: c4d5e6f7a8b9
-"""
 from typing import Sequence, Union
 
 import sqlalchemy as sa

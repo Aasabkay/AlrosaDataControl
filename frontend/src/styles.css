@@ -1,6 +1,3 @@
-/* Стили: спокойный «инструментальный» вид — как во внутренних админках.
-   Без градиентов, теней и декоративных элементов: только сетка, границы и типографика. */
-
 :root {
   --bg: #f6f8fa;
   --panel: #ffffff;
@@ -32,7 +29,6 @@ h1, h2, h3 {
   color: var(--muted);
 }
 
-/* Шапка */
 .app-header {
   display: flex;
   align-items: center;
@@ -78,7 +74,6 @@ h1, h2, h3 {
   font-weight: 600;
 }
 
-/* Контент */
 main {
   max-width: 1280px;
   margin: 0 auto;
@@ -115,7 +110,6 @@ main {
   gap: 16px;
 }
 
-/* Счётчики дашборда */
 .stats {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
@@ -145,7 +139,6 @@ main {
   color: #1a7f37;
 }
 
-/* Диаграмма по кодам */
 .bar-row {
   display: grid;
   grid-template-columns: 200px 1fr 40px;
@@ -172,7 +165,6 @@ main {
   font-size: 13px;
 }
 
-/* Таблицы */
 table.data {
   width: 100%;
   border-collapse: collapse;
@@ -202,7 +194,6 @@ table.data {
   background: #ddf4ff;
 }
 
-/* Бейджи и моноширинный текст */
 .badge {
   display: inline-block;
   padding: 1px 8px;
@@ -237,7 +228,6 @@ code.mono {
   white-space: nowrap;
 }
 
-/* Значения по источникам (дифф) */
 .diff-list {
   margin: 0;
   padding: 0;
@@ -254,7 +244,6 @@ code.mono {
   border-bottom: 0;
 }
 
-/* Формы и фильтры */
 .controls {
   display: flex;
   gap: 8px;
@@ -328,7 +317,6 @@ a.button-like.secondary {
   color: var(--accent);
 }
 
-/* Ключ-значение */
 .kv {
   margin: 0;
   display: grid;
@@ -366,7 +354,6 @@ a.button-like.secondary {
   margin: 4px 0;
 }
 
-/* Служебные состояния */
 .error-note {
   padding: 8px 12px;
   border: 1px solid #ffc1bd;
@@ -477,8 +464,6 @@ a.button-like.secondary {
   margin-left: 16px;
 }
 
-
-/* Формы реквизитов и правила форматов */
 button.button-like {
   padding: 6px 12px;
   border: 1px solid var(--border);

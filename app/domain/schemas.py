@@ -126,4 +126,3 @@ class Issue(BaseModel):
     @property
     def category(self) -> IssueCategory:
         return CODE_CATEGORY[self.code]
-

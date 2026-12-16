@@ -133,5 +133,3 @@ class ReconciliationAcceptedSchema(BaseModel):
 class ReconciliationStatusSchema(BaseModel):
     run_id: int
     status: str
-
-
