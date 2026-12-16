@@ -1,5 +1,4 @@
 import csv
-import io
 from datetime import datetime, date
 from pathlib import Path
 from collections.abc import Iterator
@@ -7,11 +6,20 @@ from collections.abc import Iterator
 from openpyxl import load_workbook
 
 
-def decode_bytes(data: bytes) -> str:
+def detect_encoding(path: Path) -> str:
+    with open(path, "rb") as f:
+        chunk = f.read(65536)
     for enc in ("utf-8-sig", "cp1251"):
         try:
-            return data.decode(enc)
-        except UnicodeDecodeError:
+            chunk.decode(enc)
+            return enc
+        except UnicodeDecodeError as error:
+            if error.start >= len(chunk) - 4:
+                try:
+                    chunk[:error.start].decode(enc)
+                    return enc
+                except UnicodeDecodeError:
+                    pass
             continue
     raise ValueError("Не удалось определить кодировку")
 
@@ -30,16 +38,24 @@ def detect_delimiter(text: str) -> str:
     return best if counts[best] > 0 else ","
 
 def read_csv_rows(path: Path):
-    text = decode_bytes(path.read_bytes())
-    delimiter = detect_delimiter(text)
-    reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)
-    for row in reader:
-        row_number = reader.line_num
-        cells = [cell.strip() for cell in row]
-        if not any(cells):
-            continue
+    encoding = detect_encoding(path)
 
-        yield row_number, cells
+    delimiter = ","
+    with open(path, encoding=encoding, newline="") as f:
+        for line in f:
+            if line.strip():
+                delimiter = detect_delimiter(line)
+                break
+
+    with open(path, encoding=encoding, newline="") as f:
+        reader = csv.reader(f, delimiter=delimiter)
+        for row in reader:
+            row_number = reader.line_num
+            cells = [cell.strip() for cell in row]
+            if not any(cells):
+                continue
+
+            yield row_number, cells
 
 def cell_to_str(cell) -> str:
     if cell is None:
