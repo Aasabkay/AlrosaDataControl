@@ -33,8 +33,10 @@ REPORT_COMMISSION = [
 WEAK_SECRETS = {
     "", "secret", "jwt_secret", "changeme", "change-me",
     "change_me", "test", "password", "123456",
+    "change_me_local_secret_0123456789",
+    "change_me_generate_a_random_64_hex_string",
 }
-MIN_SECRET_LENGTH = 16
+MIN_SECRET_LENGTH = 32
 
 
 def validate_config() -> None:
