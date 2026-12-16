@@ -95,12 +95,22 @@ npm run build --prefix frontend      # проверка сборки фронт�
 
 ## API
 
-`GET /health`, `POST /auth/login`, `POST /auth/register` (если разрешено),
+`GET /health`, `POST /auth/login`, `GET /auth/me`, `POST /auth/register` (если разрешено),
+`GET|POST /users/`, `PATCH /users/{user_id}`, `GET|PUT /rules/`,
 `GET|POST /sources/`, `POST /imports/`, `GET /imports/{batch_id}/log`,
 `POST /reconciliations/`, `GET /reconciliations/{run_id}`,
+`GET /reconciliations/{run_id}/status`,
 `GET /reconciliations/{run_id}/summary`, `GET /reconciliations/{run_id}/issues/page`,
 `GET /reconciliations/{run_id}/assets`, `GET /reconciliations/{run_id}/report?format=xlsx|json`.
 Схема: `/docs`.
+
+## Ограничения
+
+- Счётчик попыток входа хранится в памяти процесса: рассчитан на одну реплику API.
+- Файл загрузки - до 100 МБ; значения ячеек длиннее 32 767 символов обрезаются.
+- Название источника и имя актива - до 100 символов; строка длиннее отклоняет файл с 422.
+- JWT_SECRET - минимум 32 символа, плейсхолдеры из примеров не принимаются.
+- Текст, начинающийся с `=`, `+`, `-` или `@`, в XLSX пишется как строка, а не формула.
 
 ## Развёртывание
 

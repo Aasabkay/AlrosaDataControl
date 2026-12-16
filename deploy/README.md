@@ -59,8 +59,9 @@ nano deploy/.env          # ОБЯЗАТЕЛЬНО сменить DB_PASSWORD и
 ```
 
 Там же задаются лимит попыток входа (`LOGIN_MAX_ATTEMPTS`, `LOGIN_WINDOW_SECONDS`),
-флаг `ALLOW_SELF_REGISTRATION` и шапка отчёта (`REPORT_ORGANIZATION`,
-`REPORT_RESPONSIBLE`, `REPORT_PERIOD_START`, `REPORT_PERIOD_END`, `REPORT_COMMISSION`).
+флаг `ALLOW_SELF_REGISTRATION`, шапка отчёта (`REPORT_ORGANIZATION`,
+`REPORT_RESPONSIBLE`, `REPORT_PERIOD_START`, `REPORT_PERIOD_END`, `REPORT_COMMISSION`)
+и `DEMO_SEED` (1 — создать демо-источники при старте, по умолчанию 0).
 
 **3.2. Сертификат (до первого запуска nginx)**
 
@@ -141,15 +142,19 @@ Swagger API: `https://alrosadatacontrol.top/docs`.
 - токен хранится в браузере и уходит во все запросы как `Authorization: Bearer <token>`;
 - при истечении токена (30 мин) форма входа появляется снова.
 
-В `deploy/.env` обязательно должен быть `JWT_SECRET` — сгенерировать:
+В `deploy/.env` обязательно должен быть `JWT_SECRET` длиной от 32 символов — сгенерировать:
 
 ```bash
-python -c "import secrets; print(secrets.token_hex(32))"
+openssl rand -hex 32
 ```
 
-Защищённые операции (загрузка файла, создание источника, запуск сверки) доступны
-ролям `user` и `admin`. Для отдельного администратора есть
-`python -m tools.create_admin_user`.
+Все операции с данными (источники, загрузки, сверки, отчёты, пользователи, правила
+форматов) доступны только роли `admin`: пользователь с ролью `user` получает 403.
+Администратор создаётся на сервере:
+
+```bash
+docker compose -f deploy/docker-compose.prod.yml exec api python -m tools.create_admin_user
+```
 
 ---
 

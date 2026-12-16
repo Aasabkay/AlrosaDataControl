@@ -1,4 +1,5 @@
 import asyncio
+import io
 import os
 import secrets
 import time
@@ -122,6 +123,12 @@ def test_reconciliation_runs_in_background(client):
     assert summary.status_code == 200, summary.text
     assert "assets_total" in summary.json()["summary"]
 
+    status_payload = client.get(f"/reconciliations/{run_id}/status",
+                                headers=headers).json()
+    summary_payload = summary.json()["summary"]
+    assert status_payload["assets_total"] == summary_payload["assets_total"]
+    assert status_payload["issues_total"] == summary_payload["issues_total"]
+
 
 def test_report_meta_is_overridden_by_query(client):
     headers = _admin_headers(client)
@@ -238,32 +245,57 @@ def test_users_crud_block_and_reset_password(client):
 
 
 def test_last_admin_cannot_be_blocked(client):
-    headers = _admin_headers(client)
-    me = client.get("/auth/me", headers=headers).json()
+    from sqlalchemy import select, update
 
-    async def admin_count() -> int:
+    headers = _admin_headers(client)
+    me = client.get("/auth/me", headers=headers)
+    assert me.status_code == 200, me.text
+    admin_id = me.json()["id"]
+
+    async def deactivate_other_admins() -> list[int]:
         engine = create_async_engine(DB_URL, poolclass=NullPool)
         maker = async_sessionmaker(engine, expire_on_commit=False)
         try:
-            from sqlalchemy import func, select
             async with maker() as session:
-                query = select(func.count()).select_from(Users).where(
+                query = select(Users.id).where(
                     Users.role == UsersRoles.ADMIN.value,
                     Users.is_active.is_(True),
+                    Users.id != admin_id,
                 )
-                return await session.scalar(query) or 0
+                other_ids = list((await session.scalars(query)).all())
+                if other_ids:
+                    await session.execute(
+                        update(Users).where(Users.id.in_(other_ids))
+                        .values(is_active=False)
+                    )
+                await session.commit()
+                return other_ids
         finally:
             await engine.dispose()
 
-    if asyncio.run(admin_count()) != 1:
-        pytest.skip("в базе больше одного администратора")
+    async def restore_admins(ids: list[int]) -> None:
+        engine = create_async_engine(DB_URL, poolclass=NullPool)
+        maker = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with maker() as session:
+                await session.execute(
+                    update(Users).where(Users.id.in_(ids)).values(is_active=True)
+                )
+                await session.commit()
+        finally:
+            await engine.dispose()
 
-    response = client.patch(f"/users/{me['id']}", json={"is_active": False},
-                            headers=headers)
-    assert response.status_code == 400
-    lowered = client.patch(f"/users/{me['id']}", json={"role": "user"},
-                           headers=headers)
-    assert lowered.status_code == 400
+    others = asyncio.run(deactivate_other_admins())
+    try:
+        response = client.patch(f"/users/{admin_id}", json={"is_active": False},
+                                headers=headers)
+        assert response.status_code == 400
+        lowered = client.patch(f"/users/{admin_id}", json={"role": "user"},
+                               headers=headers)
+        assert lowered.status_code == 400
+    finally:
+        if others:
+            asyncio.run(restore_admins(others))
 
 
 def test_format_rules_get_and_validate(client):
@@ -298,3 +330,143 @@ def test_format_rules_get_and_validate(client):
     restored = client.put("/rules/formats", json={"formats": formats}, headers=headers)
     assert restored.status_code == 200
     assert client.get("/rules/formats", headers=headers).json()["formats"] == formats
+
+
+def test_import_rejects_name_longer_than_100_chars(client):
+    from sqlalchemy import func, select
+
+    from app.database.models import ImportBatch, SourceRecord
+
+    headers = _admin_headers(client)
+    created = client.post("/sources/",
+                          json={"name": f"long-{secrets.token_hex(4)}"},
+                          headers=headers)
+    assert created.status_code in (200, 201), created.text
+    source_id = created.json()["id"]
+
+    header = (
+        "Наименование;Тип;Производитель;Модель;Инвентарный номер;Серийный номер;"
+        "Технические характеристики;Статус;Ответственный;Место установки;"
+        "Дата ввода в эксплуатацию"
+    )
+    row = (
+        "И" * 170 + ";Рабочая станция;HP;ProDesk 400;ИНВ-001;SN-12345;"
+        "Intel Core i5;В эксплуатации;Иванов И.И.;Офис 101;15.03.2024"
+    )
+    content = (header + "\n" + row + "\n").encode("utf-8")
+
+    response = client.post(
+        "/imports/",
+        data={"source_id": str(source_id)},
+        files={"file": ("long_name.csv", content, "text/csv")},
+        headers=headers,
+    )
+    assert response.status_code == 422, response.text
+    assert "name" in response.json()["detail"]
+
+    async def counts() -> tuple[int, int]:
+        engine = create_async_engine(DB_URL, poolclass=NullPool)
+        maker = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with maker() as session:
+                batches = await session.scalar(
+                    select(func.count()).select_from(ImportBatch)
+                    .where(ImportBatch.source_id == source_id)
+                )
+                records = await session.scalar(
+                    select(func.count()).select_from(SourceRecord)
+                    .join(ImportBatch, SourceRecord.batch_id == ImportBatch.id)
+                    .where(ImportBatch.source_id == source_id)
+                )
+                return batches or 0, records or 0
+        finally:
+            await engine.dispose()
+
+    assert asyncio.run(counts()) == (0, 0)
+
+
+def _create_batch_for(source_id: int, filename: str) -> int:
+    async def create_batch():
+        from app.database.models import ImportBatch
+        engine = create_async_engine(DB_URL, poolclass=NullPool)
+        maker = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with maker() as session, session.begin():
+                batch = ImportBatch(source_id=source_id, filename=filename,
+                                    file_uuid=secrets.token_hex(8))
+                session.add(batch)
+                await session.flush()
+                return batch.id
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(create_batch())
+
+
+def _create_done_run(client, headers) -> int:
+    created = client.post("/sources/",
+                          json={"name": f"done-{secrets.token_hex(4)}"},
+                          headers=headers)
+    assert created.status_code in (200, 201), created.text
+    batch_id = _create_batch_for(created.json()["id"], "done.csv")
+    accepted = client.post("/reconciliations/", json={"batch_ids": [batch_id]},
+                           headers=headers)
+    assert accepted.status_code == 202, accepted.text
+    run_id = accepted.json()["run_id"]
+    deadline = time.time() + 30
+    state = None
+    while time.time() < deadline:
+        state = client.get(f"/reconciliations/{run_id}/status",
+                           headers=headers).json()
+        if state["status"] in {"done", "failed"}:
+            break
+        time.sleep(0.2)
+    assert state and state["status"] == "done", state
+    return run_id
+
+
+def test_report_xlsx_download_requires_token(client):
+    from openpyxl import load_workbook
+
+    headers = _admin_headers(client)
+    run_id = _create_done_run(client, headers)
+    url = f"/reconciliations/{run_id}/report"
+
+    no_token = client.get(url, params={"format": "xlsx"})
+    assert no_token.status_code == 401
+
+    response = client.get(url, params={"format": "xlsx"}, headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith(
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+    assert response.content[:2] == b"PK"
+    workbook = load_workbook(io.BytesIO(response.content))
+    assert workbook.sheetnames
+
+
+def test_report_of_failed_run_returns_conflict(client):
+    headers = _admin_headers(client)
+    run_id = _create_done_run(client, headers)
+    summary = client.get(f"/reconciliations/{run_id}/summary", headers=headers)
+    assert summary.status_code == 200, summary.text
+
+    async def mark_failed():
+        from app.database.models import ReconciliationRun
+        engine = create_async_engine(DB_URL, poolclass=NullPool)
+        maker = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with maker() as session, session.begin():
+                run = await session.get(ReconciliationRun, run_id)
+                run.status = "failed"
+        finally:
+            await engine.dispose()
+
+    asyncio.run(mark_failed())
+
+    failed = client.get(f"/reconciliations/{run_id}/summary", headers=headers)
+    assert failed.status_code == 409, failed.text
+    assert "ошибкой" in failed.json()["detail"]
+    status = client.get(f"/reconciliations/{run_id}/status", headers=headers)
+    assert status.status_code == 200
+    assert status.json()["status"] == "failed"

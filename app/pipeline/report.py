@@ -1,6 +1,7 @@
 from collections import Counter
 from datetime import date
 from pathlib import Path
+from typing import BinaryIO
 
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font
@@ -263,14 +264,19 @@ def sanitize_cell(value):
         char for char in value
         if char in "\t\n\r" or ord(char) >= 32
     )
-    cleaned = cleaned[:MAX_CELL_LENGTH]
-    if cleaned.startswith(FORMULA_PREFIXES):
-        return "'" + cleaned
-    return cleaned
+    return cleaned[:MAX_CELL_LENGTH]
 
 
 def _append(sheet, row) -> None:
-    sheet.append([sanitize_cell(value) for value in row])
+    row_number = sheet._current_row + 1
+    for column, value in enumerate(row, start=1):
+        cell = sheet.cell(row=row_number, column=column,
+                          value=sanitize_cell(value))
+        if cell.data_type == "f" or (
+            isinstance(cell.value, str) and cell.value.startswith(FORMULA_PREFIXES)
+        ):
+            cell.data_type = "s"
+            cell.quotePrefix = True
 
 
 def _append_section(sheet, title: str, rows: list[tuple]) -> None:
@@ -532,7 +538,7 @@ def _set_widths(sheet, widths: list[int]) -> None:
         sheet.column_dimensions[get_column_letter(index)].width = width
 
 
-def write_report_xlsx(path: Path, report: Report) -> None:
+def write_report_xlsx(path: Path | BinaryIO, report: Report) -> None:
     workbook = Workbook()
 
     summary_sheet = workbook.active

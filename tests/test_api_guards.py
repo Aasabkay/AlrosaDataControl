@@ -139,12 +139,39 @@ def test_parse_period_rejects_garbage():
 
     assert error.value.status_code == 422
 
+    for bad in ("1.1.26", "31.02.2026"):
+        with pytest.raises(HTTPException) as short_year:
+            _parse_period(bad)
+        assert short_year.value.status_code == 422
 
-def test_sanitize_cell_prefixes_formulas():
-    assert sanitize_cell("=SUM(A1)") == "'=SUM(A1)"
-    assert sanitize_cell("+7") == "'+7"
-    assert sanitize_cell("-5") == "'-5"
-    assert sanitize_cell("@cmd") == "'@cmd"
+
+def test_sanitize_cell_keeps_formula_text():
+    assert sanitize_cell("=SUM(A1)") == "=SUM(A1)"
+    assert sanitize_cell("+7") == "+7"
+    assert sanitize_cell("-5") == "-5"
+    assert sanitize_cell("@cmd") == "@cmd"
+
+
+def test_xlsx_stores_formula_like_text_as_string(tmp_path):
+    import zipfile
+
+    from openpyxl import Workbook, load_workbook
+
+    from app.pipeline.report import _append
+
+    workbook = Workbook()
+    sheet = workbook.active
+    _append(sheet, ["=SUM(A1)", "+7", "-5", "@cmd"])
+    path = tmp_path / "formula.xlsx"
+    workbook.save(path)
+
+    with zipfile.ZipFile(path) as archive:
+        xml = archive.read("xl/worksheets/sheet1.xml").decode("utf-8")
+    assert "<f>" not in xml
+
+    loaded = load_workbook(path).active
+    assert loaded["A1"].value == "=SUM(A1)"
+    assert loaded["A1"].data_type == "s"
 
 
 def test_sanitize_cell_strips_control_chars():
@@ -175,10 +202,16 @@ def test_datetime_helpers_are_available():
 def test_login_rejects_too_long_credentials(client):
     response = client.post(
         "/auth/login",
-        data={"username": "u" * 101, "password": "p" * 129},
+        data={"username": "u" * 201, "password": "p" * 101},
     )
 
     assert response.status_code == 422
+
+    boundary = client.post(
+        "/auth/login",
+        data={"username": "z" * 200, "password": "q" * 100},
+    )
+    assert boundary.status_code == 401
 
 
 def test_register_rejects_too_long_login(client, monkeypatch):
@@ -186,7 +219,7 @@ def test_register_rejects_too_long_login(client, monkeypatch):
 
     response = client.post(
         "/auth/register",
-        json={"login": "u" * 101, "password": "secret123"},
+        json={"login": "u" * 201, "password": "secret123"},
     )
 
     assert response.status_code == 422
@@ -197,10 +230,21 @@ def test_register_rejects_too_long_password(client, monkeypatch):
 
     response = client.post(
         "/auth/register",
-        json={"login": "long-pass-user", "password": "p" * 129},
+        json={"login": "long-pass-user", "password": "p" * 101},
     )
 
     assert response.status_code == 422
+
+
+def test_register_accepts_boundary_lengths(client, monkeypatch):
+    monkeypatch.setattr(auth_endpoints, "ALLOW_SELF_REGISTRATION", True)
+
+    response = client.post(
+        "/auth/register",
+        json={"login": "r" * 200, "password": "s" * 100},
+    )
+
+    assert response.status_code in (201, 409), response.text
 
 
 def test_rate_limit_sweeps_expired_keys(monkeypatch):
@@ -277,3 +321,16 @@ def test_missing_run_returns_404(client):
     response = client.get("/reconciliations/999999/summary", headers=headers)
 
     assert response.status_code == 404
+
+
+def test_validate_config_rejects_short_and_placeholder_secrets(monkeypatch):
+    import app.config as config
+
+    for bad in ("x" * 31, "change_me_local_secret_0123456789",
+                "change_me_generate_a_random_64_hex_string"):
+        monkeypatch.setattr(config, "JWT_SECRET", bad)
+        with pytest.raises(RuntimeError):
+            config.validate_config()
+
+    monkeypatch.setattr(config, "JWT_SECRET", "x" * 32)
+    config.validate_config()

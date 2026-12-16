@@ -22,6 +22,8 @@ for key in DB_USER DB_PASSWORD DB_NAME; do read_env "$key"; done
 
 : "${DB_USER:?DB_USER не задан}"
 : "${DB_NAME:?DB_NAME не задан}"
+: "${DB_PASSWORD:?DB_PASSWORD не задан}"
+export PGPASSWORD="$DB_PASSWORD"
 
 gzip -t "$DB_DUMP"
 
@@ -35,12 +37,12 @@ echo "[$(date '+%F %T')] остановка api"
 docker compose -f "$COMPOSE_FILE" stop api > /dev/null
 
 echo "[$(date '+%F %T')] восстановление БД $DB_NAME из $DB_DUMP"
-docker compose -f "$COMPOSE_FILE" exec -T db \
+docker compose -f "$COMPOSE_FILE" exec -T -e PGPASSWORD db \
     psql -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_NAME" \
     < <(gunzip -c "$DB_DUMP") > /dev/null
 
 echo "[$(date '+%F %T')] проверка: количество сверок"
-docker compose -f "$COMPOSE_FILE" exec -T db \
+docker compose -f "$COMPOSE_FILE" exec -T -e PGPASSWORD db \
     psql -U "$DB_USER" -d "$DB_NAME" -tAc \
     "select 'users=' || (select count(*) from users) || ' runs=' || (select count(*) from reconciliation_run) || ' batches=' || (select count(*) from import_batch);"
 

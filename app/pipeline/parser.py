@@ -2,6 +2,7 @@ from enum import StrEnum
 from pathlib import Path
 
 from app.domain.schemas import RowRef, Issue, IssueCode, Severity, NormalizedRecord, ParseResult
+from app.pipeline.limits import FIELD_LIMITS
 from app.pipeline.normalizer import normalize_row
 from app.pipeline.readers import read_rows
 from app.pipeline.validators import find_duplicates, find_conflicts, resolve_parents
@@ -34,6 +35,9 @@ def parse_file(path: Path, source_id: int, batch_id: int, rules: Rules):
         if field:
             field_map[index] = field
 
+    if not field_map:
+        raise ValueError("В файле не найдено ни одного распознанного заголовка")
+
     data_rows = rows[1:]
 
     for row_number, cells in data_rows:
@@ -63,6 +67,12 @@ def parse_file(path: Path, source_id: int, batch_id: int, rules: Rules):
         raw = dict(zip(header[:header_len], cells, strict=False))
 
         record, row_issues = normalize_row(data, row_ref, rules, raw)
+        for field, limit in FIELD_LIMITS.items():
+            value = getattr(record, field, None)
+            if isinstance(value, str) and len(value) > limit:
+                raise ValueError(
+                    f"Строка {row_number}: поле «{field}» длиннее {limit} символов"
+                )
         records.append(record)
         issues.extend(row_issues)
 
