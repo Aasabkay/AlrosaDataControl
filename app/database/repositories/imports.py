@@ -1,7 +1,7 @@
 
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -19,7 +19,7 @@ EXCLUDED_CODES = {
 FIELD_LIMITS = {
     "inventory_number": 50,
     "serial_number": 100,
-    "name": 300,
+    "name": 100,
     "asset_type": 100,
     "category": 20,
     "manufacturer": 200,
@@ -37,6 +37,16 @@ def _clip(value, limit: int):
     return value
 
 
+def find_overlong_fields(result: ParseResult) -> list[tuple[int, str, int, int]]:
+    problems = []
+    for record in result.records:
+        for field, limit in FIELD_LIMITS.items():
+            value = getattr(record, field, None)
+            if isinstance(value, str) and len(value) > limit:
+                problems.append((record.ref.row_number, field, len(value), limit))
+    return problems
+
+
 async def create_source(session: AsyncSession, source: Source) -> Source:
     session.add(source)
     await session.flush()
@@ -44,8 +54,10 @@ async def create_source(session: AsyncSession, source: Source) -> Source:
 
 
 async def create_batch(session: AsyncSession, source_id: int,
-                       filename: str, file_uuid: str) -> ImportBatch:
-    batch = ImportBatch(source_id=source_id, filename=filename, file_uuid=file_uuid)
+                       filename: str, file_uuid: str,
+                       created_by_id: int | None = None) -> ImportBatch:
+    batch = ImportBatch(source_id=source_id, filename=filename, file_uuid=file_uuid,
+                        created_by_id=created_by_id)
     session.add(batch)
     await session.flush()
     return batch
@@ -111,6 +123,38 @@ async def save_import(session: AsyncSession, batch_id: int, path: Path,
             "records_accepted": len(result.records),
             "issues_count": len(result.issues)}
 
+async def get_source(session: AsyncSession, source_id: int) -> Source | None:
+    return await session.get(Source, source_id)
+
+
+async def is_source_name_taken(session: AsyncSession, name: str,
+                               exclude_id: int | None = None) -> bool:
+    query = select(func.count()).select_from(Source).where(Source.name == name)
+    if exclude_id is not None:
+        query = query.where(Source.id != exclude_id)
+    return await session.scalar(query) > 0
+
+
+async def count_source_batches(session: AsyncSession, source_id: int) -> int:
+    query = (select(func.count()).select_from(ImportBatch)
+             .where(ImportBatch.source_id == source_id))
+    return await session.scalar(query)
+
+
+async def delete_batch(session: AsyncSession, batch_id: int) -> ImportBatch | None:
+    batch = await session.get(ImportBatch, batch_id)
+    if batch is None:
+        return None
+
+    await session.execute(delete(IssueRef).where(IssueRef.batch_id == batch_id))
+    await session.execute(delete(Issue).where(Issue.batch_id == batch_id))
+    await session.execute(delete(RawRow).where(RawRow.batch_id == batch_id))
+    await session.execute(delete(SourceRecord).where(SourceRecord.batch_id == batch_id))
+    await session.delete(batch)
+    await session.flush()
+    return batch
+
+
 async def list_sources(session: AsyncSession) -> list[Source]:
     query = select(Source).order_by(Source.id)
     sources = await session.execute(query)
@@ -118,7 +162,8 @@ async def list_sources(session: AsyncSession) -> list[Source]:
     return sources.scalars().all()
 
 async def list_batches(session: AsyncSession) -> list[ImportBatch]:
-    query = (select(ImportBatch).options(selectinload(ImportBatch.raw_rows))
+    query = (select(ImportBatch).options(selectinload(ImportBatch.raw_rows),
+                                         selectinload(ImportBatch.created_by))
              .order_by(ImportBatch.id.desc()))
 
     result = await session.execute(query)
@@ -128,7 +173,8 @@ async def list_batches(session: AsyncSession) -> list[ImportBatch]:
 
 async def get_batch(session: AsyncSession, batch_id: int) -> ImportBatch | None:
     query = (select(ImportBatch).where(ImportBatch.id == batch_id)
-             .options(selectinload(ImportBatch.raw_rows)))
+             .options(selectinload(ImportBatch.raw_rows),
+                      selectinload(ImportBatch.created_by)))
 
     batch = await session.execute(query)
 
