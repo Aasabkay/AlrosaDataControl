@@ -22,6 +22,9 @@ for key in DB_USER DB_PASSWORD DB_NAME; do read_env "$key"; done
 
 : "${DB_USER:?DB_USER не задан}"
 : "${DB_NAME:?DB_NAME не задан}"
+: "${DB_PASSWORD:?DB_PASSWORD не задан}"
+# docker compose exec передаёт значение из окружения, пароль не попадает в argv
+export PGPASSWORD="$DB_PASSWORD"
 
 mkdir -p "$BACKUP_DIR"
 

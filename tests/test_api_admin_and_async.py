@@ -1,4 +1,5 @@
 import asyncio
+import io
 import os
 import secrets
 import time
@@ -382,3 +383,90 @@ def test_import_rejects_name_longer_than_100_chars(client):
             await engine.dispose()
 
     assert asyncio.run(counts()) == (0, 0)
+
+
+def _create_batch_for(source_id: int, filename: str) -> int:
+    async def create_batch():
+        from app.database.models import ImportBatch
+        engine = create_async_engine(DB_URL, poolclass=NullPool)
+        maker = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with maker() as session, session.begin():
+                batch = ImportBatch(source_id=source_id, filename=filename,
+                                    file_uuid=secrets.token_hex(8))
+                session.add(batch)
+                await session.flush()
+                return batch.id
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(create_batch())
+
+
+def _create_done_run(client, headers) -> int:
+    created = client.post("/sources/",
+                          json={"name": f"done-{secrets.token_hex(4)}"},
+                          headers=headers)
+    assert created.status_code in (200, 201), created.text
+    batch_id = _create_batch_for(created.json()["id"], "done.csv")
+    accepted = client.post("/reconciliations/", json={"batch_ids": [batch_id]},
+                           headers=headers)
+    assert accepted.status_code == 202, accepted.text
+    run_id = accepted.json()["run_id"]
+    deadline = time.time() + 30
+    state = None
+    while time.time() < deadline:
+        state = client.get(f"/reconciliations/{run_id}/status",
+                           headers=headers).json()
+        if state["status"] in {"done", "failed"}:
+            break
+        time.sleep(0.2)
+    assert state and state["status"] == "done", state
+    return run_id
+
+
+def test_report_xlsx_download_requires_token(client):
+    from openpyxl import load_workbook
+
+    headers = _admin_headers(client)
+    run_id = _create_done_run(client, headers)
+    url = f"/reconciliations/{run_id}/report"
+
+    no_token = client.get(url, params={"format": "xlsx"})
+    assert no_token.status_code == 401
+
+    response = client.get(url, params={"format": "xlsx"}, headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith(
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+    assert response.content[:2] == b"PK"
+    workbook = load_workbook(io.BytesIO(response.content))
+    assert workbook.sheetnames
+
+
+def test_report_of_failed_run_returns_conflict(client):
+    headers = _admin_headers(client)
+    run_id = _create_done_run(client, headers)
+    summary = client.get(f"/reconciliations/{run_id}/summary", headers=headers)
+    assert summary.status_code == 200, summary.text
+
+    async def mark_failed():
+        from app.database.models import ReconciliationRun
+        engine = create_async_engine(DB_URL, poolclass=NullPool)
+        maker = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with maker() as session, session.begin():
+                run = await session.get(ReconciliationRun, run_id)
+                run.status = "failed"
+        finally:
+            await engine.dispose()
+
+    asyncio.run(mark_failed())
+
+    failed = client.get(f"/reconciliations/{run_id}/summary", headers=headers)
+    assert failed.status_code == 409, failed.text
+    assert "ошибкой" in failed.json()["detail"]
+    status = client.get(f"/reconciliations/{run_id}/status", headers=headers)
+    assert status.status_code == 200
+    assert status.json()["status"] == "failed"

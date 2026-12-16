@@ -7,6 +7,7 @@ from datetime import date
 from fastapi import APIRouter, HTTPException, Query, Response
 from sqlalchemy import select
 from starlette import status
+from starlette.concurrency import run_in_threadpool
 
 from app.api.dependencies import sessionDepends, roleDepends
 from app.api.schemas import (ReconciliationAcceptedSchema,
@@ -196,10 +197,6 @@ async def get_reconciliation_status(session: sessionDepends, run_id: int):
 
 async def _load_report(session, run_id: int, use_cache: bool = True,
                        meta: ReportMeta | None = None) -> Report:
-    if use_cache and meta is None and run_id in _report_cache:
-        _report_cache.move_to_end(run_id)
-        return _report_cache[run_id]
-
     run = await get_run(session, run_id)
     if run is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
@@ -207,6 +204,13 @@ async def _load_report(session, run_id: int, use_cache: bool = True,
     if run.status in {"pending", "running"}:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                             detail=f"Сверка {run_id} ещё не завершена (статус: {run.status})")
+    if run.status != "done":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail=f"Сверка {run_id} завершилась с ошибкой")
+
+    if use_cache and meta is None and run_id in _report_cache:
+        _report_cache.move_to_end(run_id)
+        return _report_cache[run_id]
 
     assets = await load_run_assets(session, run_id)
     issues_rows = await load_run_issues(session, run_id)
@@ -324,7 +328,7 @@ async def download_reconciliation_report(session: sessionDepends, run_id: int,
         return report
 
     buffer = io.BytesIO()
-    write_report_xlsx(buffer, report)
+    await run_in_threadpool(write_report_xlsx, buffer, report)
     return Response(
         content=buffer.getvalue(),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

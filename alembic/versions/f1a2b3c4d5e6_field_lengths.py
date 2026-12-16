@@ -19,6 +19,7 @@ def upgrade() -> None:
         'source', 'name',
         existing_type=sa.String(length=200), type_=sa.String(length=100),
         existing_nullable=False,
+        postgresql_using='left(name, 100)',
     )
     op.alter_column(
         'source_record', 'name',

@@ -1,6 +1,7 @@
 from collections import Counter
 from datetime import date
 from pathlib import Path
+from typing import BinaryIO
 
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font
@@ -267,8 +268,10 @@ def sanitize_cell(value):
 
 
 def _append(sheet, row) -> None:
-    sheet.append([sanitize_cell(value) for value in row])
-    for cell in sheet[sheet.max_row]:
+    row_number = sheet._current_row + 1
+    for column, value in enumerate(row, start=1):
+        cell = sheet.cell(row=row_number, column=column,
+                          value=sanitize_cell(value))
         if cell.data_type == "f" or (
             isinstance(cell.value, str) and cell.value.startswith(FORMULA_PREFIXES)
         ):
@@ -535,7 +538,7 @@ def _set_widths(sheet, widths: list[int]) -> None:
         sheet.column_dimensions[get_column_letter(index)].width = width
 
 
-def write_report_xlsx(path: Path, report: Report) -> None:
+def write_report_xlsx(path: Path | BinaryIO, report: Report) -> None:
     workbook = Workbook()
 
     summary_sheet = workbook.active

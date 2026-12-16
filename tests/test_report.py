@@ -189,3 +189,60 @@ def test_report_exports_status_suggestion(tmp_path):
     sheet = load_workbook(xlsx_path)["Ошибки"]
     assert sheet["G1"].value == "Подсказка"
     assert sheet["G2"].value == "В эксплуатации"
+
+
+def _assets_report(count: int):
+    from app.pipeline.report import AssetRow, Report, ReportSummary
+
+    assets = [
+        AssetRow(
+            asset_key=f"key-{index}",
+            name=f"ПК-{index}",
+            manufacturer="HP",
+            model="ProDesk",
+            inventory_number=f"ИНВ-{index}",
+            serial_number=f"SN-{index}",
+            asset_type="Рабочая станция",
+            location="Офис",
+            status="В эксплуатации",
+            responsible_person="Иванов",
+            sources=[1],
+            notes=[],
+        )
+        for index in range(count)
+    ]
+    summary = ReportSummary(
+        assets_total=count,
+        assets_with_issues=0,
+        ambiguous_assets=0,
+        issues_total=0,
+        excluded_rows=0,
+        duplicates=0,
+        missing_or_status=0,
+        mismatches=0,
+        by_code={},
+    )
+    return Report(
+        meta=ReportMeta(),
+        summary=summary,
+        assets=assets,
+        issues=[],
+        recommendations=["Существенных проблем не найдено."],
+    )
+
+
+def test_report_xlsx_export_time_grows_subquadratically(tmp_path):
+    import time
+
+    small_path = tmp_path / "small.xlsx"
+    large_path = tmp_path / "large.xlsx"
+
+    started = time.perf_counter()
+    write_report_xlsx(small_path, _assets_report(500))
+    small_elapsed = time.perf_counter() - started
+
+    started = time.perf_counter()
+    write_report_xlsx(large_path, _assets_report(2000))
+    large_elapsed = time.perf_counter() - started
+
+    assert large_elapsed < max(small_elapsed, 0.05) * 10
