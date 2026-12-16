@@ -2,6 +2,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field, ConfigDict, field_validator
 
+from app.config import LOGIN_MAX_LENGTH, PASSWORD_MAX_LENGTH
+
 
 class SourceInputSchema(BaseModel):
     name: str = Field(min_length=4, max_length=100)
@@ -76,8 +78,8 @@ class ReconciliationOutputSchema(BaseModel):
     issues_total: int
 
 class UserRegister(BaseModel):
-    login: str = Field(min_length=1, max_length=100)
-    password: str = Field(min_length=8, max_length=128)
+    login: str = Field(min_length=1, max_length=LOGIN_MAX_LENGTH)
+    password: str = Field(min_length=8, max_length=PASSWORD_MAX_LENGTH)
 
     @field_validator("login", "password")
     @classmethod

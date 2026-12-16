@@ -50,6 +50,18 @@ def test_bad_column_count(tmp_path, rules):
     assert result.records == []
     assert [i.code for i in result.issues] == [IssueCode.BAD_COLUMN_COUNT]
 
+def test_detect_delimiter_ignores_quoted_commas():
+    from app.pipeline.readers import detect_delimiter
+
+    assert detect_delimiter('"Наименование, тип, модель";Инвентарный номер') == ";"
+
+
+def test_duplicate_header_column_rejected(tmp_path, rules):
+    text = "Наименование;Тип;Наименование\nПК-01;Рабочая станция;ПК-02"
+    with pytest.raises(ValueError, match="несколько раз"):
+        parse_file(write_csv(tmp_path, text), 1, 1, rules)
+
+
 def test_unsupported_extension(tmp_path):
     path = tmp_path / "test.txt"
     path.write_text(HEADER)

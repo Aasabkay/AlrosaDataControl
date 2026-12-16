@@ -1,6 +1,6 @@
 import asyncio
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -51,11 +51,33 @@ def record_from_db(record: SourceRecord, source_id: int) -> NormalizedRecord:
 
 
 async def create_run(session: AsyncSession, status: str = "done",
-                     created_by_id: int | None = None) -> ReconciliationRun:
-    run = ReconciliationRun(status=status, created_by_id=created_by_id)
+                     created_by_id: int | None = None,
+                     batch_ids: list[int] | None = None) -> ReconciliationRun:
+    run = ReconciliationRun(status=status, created_by_id=created_by_id,
+                            batch_ids=list(batch_ids) if batch_ids is not None else None)
     session.add(run)
     await session.flush()
     return run
+
+
+async def used_batch_ids(session: AsyncSession, batch_ids: list[int]) -> list[int]:
+    if not batch_ids:
+        return []
+    query = (select(SourceRecord.batch_id)
+             .join(Asset, SourceRecord.asset_id == Asset.id)
+             .where(SourceRecord.batch_id.in_(batch_ids))
+             .distinct()
+             .order_by(SourceRecord.batch_id))
+    result = await session.execute(query)
+    return list(result.scalars().all())
+
+
+async def fail_stale_runs(session: AsyncSession) -> int:
+    result = await session.execute(
+        update(ReconciliationRun)
+        .where(ReconciliationRun.status.in_(("pending", "running")))
+        .values(status="failed"))
+    return result.rowcount or 0
 
 SAVE_CHUNK_SIZE = 2000
 
@@ -138,6 +160,9 @@ async def load_run_assets(session: AsyncSession, run_id: int) -> list[Asset]:
 async def load_run_issues(session: AsyncSession, run_id: int) -> list[Issue]:
     assets = await load_run_assets(session, run_id)
     batch_ids = {record.batch_id for asset in assets for record in asset.records}
+    run = await session.get(ReconciliationRun, run_id)
+    if run is not None and run.batch_ids:
+        batch_ids.update(run.batch_ids)
 
     query = (select(DbIssue)
              .where((DbIssue.reconciliation_run_id == run_id)

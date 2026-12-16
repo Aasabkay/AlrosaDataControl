@@ -35,6 +35,12 @@ services:
       DEMO_SEED: ${DEMO_SEED:-0}
     volumes:
       - uploads-data:/app/uploads
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
 
   nginx:
     image: nginx:alpine
@@ -48,7 +54,8 @@ services:
       - ./certbot/www:/var/www/certbot:ro
       - ./certbot/conf:/etc/letsencrypt:ro
     depends_on:
-      - api
+      api:
+        condition: service_healthy
 
 volumes:
   pgdata:

@@ -1,3 +1,4 @@
+import logging
 import os
 import uuid
 from pathlib import Path
@@ -20,13 +21,14 @@ from app.database.repositories.rules import load_rules_from_db
 from app.pipeline.parser import parse_file
 
 imports_router = APIRouter(prefix="/imports",
-    tags=["Загрузка, взаимодействие с загруженными файлами"],
-    dependencies=[roleDepends])
+    tags=["Загрузка, взаимодействие с загруженными файлами"])
 
 ALLOWED_EXTENSIONS = {".csv", ".xlsx"}
 MAX_SIZE = 100 * 1024 * 1024
+logger = logging.getLogger(__name__)
 
-@imports_router.post("/", summary="Загрузить файл", status_code=status.HTTP_201_CREATED)
+@imports_router.post("/", summary="Загрузить файл", status_code=status.HTTP_201_CREATED,
+                     dependencies=[roleDepends])
 async def import_file(session: sessionDepends , file: UploadFile, source_id: int = Form(...),
                       current_user: Users = Depends(get_current_user)):
     ext = os.path.splitext(file.filename or "")[1].lower()
@@ -67,11 +69,13 @@ async def import_file(session: sessionDepends , file: UploadFile, source_id: int
     rules = await load_rules_from_db(session)
     try:
         result = await run_in_threadpool(parse_file, path, source_id, batch.id, rules)
-    except Exception as error:
+    except Exception:
+        logger.exception("Не удалось разобрать файл загрузки %r", original_name)
         await session.rollback()
         path.unlink(missing_ok=True)
-        raise HTTPException(status_code=422,
-                            detail=f"Файл не удалось разобрать: {error}") from error
+        raise HTTPException(
+            status_code=422,
+            detail="Файл не удалось разобрать: проверьте формат и заголовок (названия колонок)") from None
 
     overlong = find_overlong_fields(result)
     if overlong:
@@ -84,8 +88,15 @@ async def import_file(session: sessionDepends , file: UploadFile, source_id: int
                     f"«{field}» — {length} символов при лимите {limit}"
                     + (f" (и ещё {len(overlong) - 1})" if len(overlong) > 1 else "")))
 
-    counts = await save_import(session, batch.id, path, result)
-    await session.commit()
+    try:
+        counts = await save_import(session, batch.id, path, result)
+        await session.commit()
+    except Exception:
+        logger.exception("Не удалось сохранить загрузку %r", original_name)
+        await session.rollback()
+        path.unlink(missing_ok=True)
+        raise HTTPException(status_code=500,
+                            detail="Не удалось сохранить загрузку") from None
 
     return ImportOutputSchema(batch_id=batch.id,
                               filename=original_name,
@@ -111,13 +122,15 @@ def _batch_schema(batch) -> GetImportsBatchSchema:
                                                    if batch.created_by else None))
 
 
-@imports_router.get("/", summary="Список загрузок (свежие первыми)", status_code=status.HTTP_200_OK)
+@imports_router.get("/", summary="Список загрузок (свежие первыми)", status_code=status.HTTP_200_OK,
+                    dependencies=[Depends(get_current_user)])
 async def get_import_batches(session: sessionDepends) -> list[GetImportsBatchSchema]:
     batches = await list_batches(session)
 
     return [_batch_schema(batch) for batch in batches]
 
-@imports_router.get("/{batch_id}", summary="Сводка по загрузке", status_code=status.HTTP_200_OK)
+@imports_router.get("/{batch_id}", summary="Сводка по загрузке", status_code=status.HTTP_200_OK,
+                    dependencies=[Depends(get_current_user)])
 async def get_import_batch(session: sessionDepends, batch_id: int) -> GetImportsBatchSchema:
     batch = await get_batch(session, batch_id)
 
@@ -126,7 +139,8 @@ async def get_import_batch(session: sessionDepends, batch_id: int) -> GetImports
 
     return _batch_schema(batch)
 
-@imports_router.get("/{batch_id}/log", summary="Журнал загрузки", status_code=status.HTTP_200_OK)
+@imports_router.get("/{batch_id}/log", summary="Журнал загрузки", status_code=status.HTTP_200_OK,
+                    dependencies=[Depends(get_current_user)])
 async def get_batch_log(session: sessionDepends, batch_id: int) -> list[GetImportsLogsSchema]:
     if await get_batch(session, batch_id) is None:
         raise HTTPException(status_code=404, detail=f"Файл с batch_id: {batch_id} не найден")
@@ -144,7 +158,8 @@ async def get_batch_log(session: sessionDepends, batch_id: int) -> list[GetImpor
     return results
 
 @imports_router.delete("/{batch_id}", summary="Удалить загрузку со всеми данными",
-                       status_code=status.HTTP_204_NO_CONTENT)
+                       status_code=status.HTTP_204_NO_CONTENT,
+                       dependencies=[roleDepends])
 async def delete_import_batch(session: sessionDepends, batch_id: int):
     batch = await repo_delete_batch(session, batch_id)
     if batch is None:
@@ -155,7 +170,8 @@ async def delete_import_batch(session: sessionDepends, batch_id: int):
     await session.commit()
     file_path.unlink(missing_ok=True)
 
-@imports_router.get("/{batch_id}/issues", summary="Журнал ошибок", status_code=status.HTTP_200_OK)
+@imports_router.get("/{batch_id}/issues", summary="Журнал ошибок", status_code=status.HTTP_200_OK,
+                    dependencies=[Depends(get_current_user)])
 async def get_import_batch_issues(session: sessionDepends, batch_id: int) -> list[GetImportsIssuesSchema]:
     if await get_batch(session, batch_id) is None:
         raise HTTPException(status_code=404, detail=f"Файл с batch_id: {batch_id} не найден")

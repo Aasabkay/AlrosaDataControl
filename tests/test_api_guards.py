@@ -91,11 +91,11 @@ def test_register_rejects_login_with_spaces(client):
 
 
 def test_imports_log_returns_404_for_unknown_batch():
-    from app.api.dependencies import roleDepends
+    from app.api.helpers import get_current_user
     from app.database.session import get_session
 
     app.dependency_overrides[get_session] = _fake_session
-    app.dependency_overrides[roleDepends.dependency] = lambda: None
+    app.dependency_overrides[get_current_user] = lambda: None
 
     try:
         with TestClient(app) as test_client:
@@ -288,12 +288,29 @@ def _auth_headers(client):
     return _headers_for_role(client, UsersRoles.ADMIN.value)
 
 
-def test_plain_user_forbidden_on_data_endpoints(client):
+def test_plain_user_can_read_data_but_not_write(client):
     headers = _headers_for_role(client, UsersRoles.USER.value)
 
-    for path in ("/sources/", "/imports/", "/reconciliations/",
-                 "/reconciliations/1/issues/page", "/users/"):
+    for path in ("/sources/", "/imports/", "/reconciliations/"):
         response = client.get(path, headers=headers)
+        assert response.status_code == 200, path
+
+    response = client.get("/reconciliations/1/issues/page", headers=headers)
+    assert response.status_code in {200, 404, 409}
+
+    for path in ("/users/", "/rules/formats"):
+        response = client.get(path, headers=headers)
+        assert response.status_code == 403, path
+
+    writes = [
+        ("post", "/sources/", {"json": {"name": f"user-src-{secrets.token_hex(4)}"}}),
+        ("put", "/sources/1", {"json": {"name": "user-rename"}}),
+        ("delete", "/sources/1", {}),
+        ("post", "/reconciliations/", {"json": {"batch_ids": [1]}}),
+        ("put", "/rules/formats", {"json": {"formats": {"inventory": "x"}}}),
+    ]
+    for method, path, kwargs in writes:
+        response = getattr(client, method)(path, headers=headers, **kwargs)
         assert response.status_code == 403, path
 
 

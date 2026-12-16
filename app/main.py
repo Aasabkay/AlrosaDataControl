@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 
 import uvicorn
@@ -6,12 +7,20 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routers import main_router
 from app.config import validate_config
-from app.database.session import engine
+from app.database.repositories.reconciliations import fail_stale_runs
+from app.database.session import SessionLocal, engine
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     validate_config()
+    async with SessionLocal() as session:
+        failed = await fail_stale_runs(session)
+        if failed:
+            await session.commit()
+            logger.warning("Помечено как failed незавершённых сверок: %s", failed)
     yield
     await engine.dispose()
 

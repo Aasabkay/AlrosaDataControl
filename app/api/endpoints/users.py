@@ -1,5 +1,6 @@
 from fastapi import APIRouter, HTTPException
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from starlette import status
 
 from app.api.dependencies import roleDepends, sessionDepends
@@ -43,7 +44,12 @@ async def create_user(payload: UserCreate, session: sessionDepends) -> Users:
 
     user = Users(login=payload.login, role=payload.role,
                  hashed_password=hash_password(payload.password), is_active=True)
-    user.id, _ = await add_user(session, user)
+    try:
+        user.id, _ = await add_user(session, user)
+    except IntegrityError:
+        await session.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="User already exists") from None
     await session.refresh(user)
     return user
 

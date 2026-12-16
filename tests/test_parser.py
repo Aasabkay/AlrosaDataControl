@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from app.database.repositories.imports import find_overlong_fields
 from app.pipeline.parser import parse_file
 from app.rules.loader import load_rules
 
@@ -83,11 +84,15 @@ def test_parser_accepts_name_of_100_chars(rules, tmp_path):
     assert len(result.records[0].name) == 100
 
 
-def test_parser_rejects_name_of_101_chars(rules, tmp_path):
-    with pytest.raises(ValueError, match="name"):
-        parse_file(_write_csv(tmp_path / "long.csv", "И" * 101), 1, 1, rules)
+def test_parser_flags_name_of_101_chars_as_overlong(rules, tmp_path):
+    result = parse_file(_write_csv(tmp_path / "long.csv", "И" * 101), 1, 1, rules)
+    overlong = find_overlong_fields(result)
+    assert overlong and overlong[0][1] == "name"
+    assert overlong[0][2:] == (101, 100)
 
 
-def test_parser_rejects_name_of_170_chars(rules, tmp_path):
-    with pytest.raises(ValueError, match="name"):
-        parse_file(_write_csv(tmp_path / "long170.csv", "И" * 170), 1, 1, rules)
+def test_parser_flags_name_of_170_chars_as_overlong(rules, tmp_path):
+    result = parse_file(_write_csv(tmp_path / "long170.csv", "И" * 170), 1, 1, rules)
+    overlong = find_overlong_fields(result)
+    assert overlong and overlong[0][1] == "name"
+    assert overlong[0][2:] == (170, 100)

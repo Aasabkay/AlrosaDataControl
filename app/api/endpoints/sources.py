@@ -1,7 +1,8 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from starlette import status
 
 from app.api.dependencies import sessionDepends, roleDepends
+from app.api.helpers import get_current_user
 from app.api.schemas import SourceInputSchema, SourceOutputSchema
 from app.database.models import Source
 from app.database.repositories.imports import (count_source_batches,
@@ -10,11 +11,10 @@ from app.database.repositories.imports import (count_source_batches,
                                                list_sources)
 
 sources_router = APIRouter(prefix="/sources",
-    tags=["Загрузка, взаимодействие с источниками"],
-    dependencies=[roleDepends])
+    tags=["Загрузка, взаимодействие с источниками"])
 
 @sources_router.post("/", summary="Загрузить источник", status_code=status.HTTP_201_CREATED,
-                     response_model=SourceOutputSchema)
+                     response_model=SourceOutputSchema, dependencies=[roleDepends])
 async def create_new_source(session: sessionDepends, input_source: SourceInputSchema):
     source = Source(name=input_source.name, description=input_source.description)
     await create_source(session, source)
@@ -22,13 +22,15 @@ async def create_new_source(session: sessionDepends, input_source: SourceInputSc
     return source
 
 @sources_router.get("/", response_model=list[SourceOutputSchema],
-                    summary="Вывести все источники", status_code=status.HTTP_200_OK)
+                    summary="Вывести все источники", status_code=status.HTTP_200_OK,
+                    dependencies=[Depends(get_current_user)])
 async def get_sources(session: sessionDepends):
     return await list_sources(session)
 
 
 @sources_router.put("/{source_id}", response_model=SourceOutputSchema,
-                    summary="Обновить источник", status_code=status.HTTP_200_OK)
+                    summary="Обновить источник", status_code=status.HTTP_200_OK,
+                    dependencies=[roleDepends])
 async def update_source(session: sessionDepends, source_id: int,
                         input_source: SourceInputSchema):
     source = await get_source(session, source_id)
@@ -47,7 +49,8 @@ async def update_source(session: sessionDepends, source_id: int,
 
 
 @sources_router.delete("/{source_id}", summary="Удалить источник",
-                       status_code=status.HTTP_204_NO_CONTENT)
+                       status_code=status.HTTP_204_NO_CONTENT,
+                       dependencies=[roleDepends])
 async def delete_source(session: sessionDepends, source_id: int):
     source = await get_source(session, source_id)
     if source is None:
