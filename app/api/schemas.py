@@ -23,6 +23,8 @@ class ImportOutputSchema(BaseModel):
     rows_total: int
     records_accepted: int
     issues_count: int
+    created_by_id: int | None = None
+    created_by_login: str | None = None
 
 class GetImportsBatchSchema(BaseModel):
     id: int
@@ -33,6 +35,8 @@ class GetImportsBatchSchema(BaseModel):
     rows_total: int
     accepted: int
     rejected: int
+    created_by_id: int | None = None
+    created_by_login: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -128,10 +132,14 @@ class PasswordReset(BaseModel):
 class ReconciliationAcceptedSchema(BaseModel):
     run_id: int
     status: str
+    created_by_id: int | None = None
+    created_by_login: str | None = None
 
 
 class ReconciliationStatusSchema(BaseModel):
     run_id: int
     status: str
+    created_by_id: int | None = None
+    created_by_login: str | None = None
 
 
