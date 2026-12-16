@@ -1,4 +1,6 @@
-﻿from sqlalchemy import select
+import asyncio
+
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -48,58 +50,78 @@ def record_from_db(record: SourceRecord, source_id: int) -> NormalizedRecord:
     )
 
 
-async def create_run(session: AsyncSession, status: str = "done") -> ReconciliationRun:
-    run = ReconciliationRun(status=status)
+async def create_run(session: AsyncSession, status: str = "done",
+                     created_by_id: int | None = None) -> ReconciliationRun:
+    run = ReconciliationRun(status=status, created_by_id=created_by_id)
     session.add(run)
     await session.flush()
     return run
+
+SAVE_CHUNK_SIZE = 2000
 
 
 async def save_run(session: AsyncSession, run: ReconciliationRun,
                    groups: list[AssetGroup], issues: list[Issue],
                    record_map: dict[tuple[int, int], SourceRecord]) -> dict:
-    assets = [
-        Asset(
-            asset_key=group.asset_key,
-            match_status=str(group.match_status),
-            match_method=str(group.match_method) if group.match_method else None,
-            match_score=group.match_score,
-            reconciliation_run_id=run.id,
-        )
-        for group in groups
-    ]
-    session.add_all(assets)
-    await session.flush()
-
-    for asset, group in zip(assets, groups, strict=True):
-        for record in group.records:
-            db_record = record_map.get((record.ref.batch_id, record.ref.row_number))
-            if db_record is not None:
-                db_record.asset_id = asset.id
-
-    db_issues = []
-    for issue in issues:
-        db_issue = DbIssue(
-            code=str(issue.code),
-            severity=str(issue.severity),
-            message=issue.message,
-            field=issue.field,
-            suggestion=issue.suggestion,
-            values=[v.model_dump(mode="json") for v in issue.values] or None,
-            reconciliation_run_id=run.id,
-        )
-        db_issue.refs = [
-            IssueRef(batch_id=ref.batch_id, row_number=ref.row_number)
-            for ref in issue.refs
+    assets_total = 0
+    for start in range(0, len(groups), SAVE_CHUNK_SIZE):
+        chunk_groups = groups[start:start + SAVE_CHUNK_SIZE]
+        assets = [
+            Asset(
+                asset_key=group.asset_key,
+                match_status=str(group.match_status),
+                match_method=str(group.match_method) if group.match_method else None,
+                match_score=group.match_score,
+                reconciliation_run_id=run.id,
+            )
+            for group in chunk_groups
         ]
-        db_issues.append(db_issue)
-    session.add_all(db_issues)
+        session.add_all(assets)
+        await session.flush()
 
-    return {"assets_total": len(assets), "issues_total": len(db_issues)}
+        for asset, group in zip(assets, chunk_groups, strict=True):
+            for record in group.records:
+                db_record = record_map.get((record.ref.batch_id, record.ref.row_number))
+                if db_record is not None:
+                    db_record.asset_id = asset.id
+
+        await session.flush()
+        await asyncio.sleep(0)
+        assets_total += len(assets)
+
+    issues_total = 0
+    for start in range(0, len(issues), SAVE_CHUNK_SIZE):
+        chunk_issues = issues[start:start + SAVE_CHUNK_SIZE]
+        db_issues = []
+        for issue in chunk_issues:
+            db_issue = DbIssue(
+                code=str(issue.code),
+                severity=str(issue.severity),
+                message=issue.message,
+                field=issue.field,
+                suggestion=issue.suggestion,
+                values=[v.model_dump(mode="json") for v in issue.values] or None,
+                reconciliation_run_id=run.id,
+            )
+            db_issue.refs = [
+                IssueRef(batch_id=ref.batch_id, row_number=ref.row_number)
+                for ref in issue.refs
+            ]
+            db_issues.append(db_issue)
+        session.add_all(db_issues)
+        await session.flush()
+        await asyncio.sleep(0)
+        issues_total += len(db_issues)
+
+    return {"assets_total": assets_total, "issues_total": issues_total}
 
 
 async def get_run(session: AsyncSession, run_id: int) -> ReconciliationRun | None:
-    return await session.get(ReconciliationRun, run_id)
+    query = (select(ReconciliationRun).where(ReconciliationRun.id == run_id)
+             .options(selectinload(ReconciliationRun.created_by)))
+
+    result = await session.execute(query)
+    return result.scalar_one_or_none()
 
 
 async def load_run_assets(session: AsyncSession, run_id: int) -> list[Asset]:

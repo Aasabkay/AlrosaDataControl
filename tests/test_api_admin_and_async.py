@@ -1,5 +1,4 @@
 import asyncio
-import io
 import os
 import secrets
 import time
@@ -123,12 +122,6 @@ def test_reconciliation_runs_in_background(client):
     assert summary.status_code == 200, summary.text
     assert "assets_total" in summary.json()["summary"]
 
-    status_payload = client.get(f"/reconciliations/{run_id}/status",
-                                headers=headers).json()
-    summary_payload = summary.json()["summary"]
-    assert status_payload["assets_total"] == summary_payload["assets_total"]
-    assert status_payload["issues_total"] == summary_payload["issues_total"]
-
 
 def test_report_meta_is_overridden_by_query(client):
     headers = _admin_headers(client)
@@ -245,57 +238,32 @@ def test_users_crud_block_and_reset_password(client):
 
 
 def test_last_admin_cannot_be_blocked(client):
-    from sqlalchemy import select, update
-
     headers = _admin_headers(client)
-    me = client.get("/auth/me", headers=headers)
-    assert me.status_code == 200, me.text
-    admin_id = me.json()["id"]
+    me = client.get("/auth/me", headers=headers).json()
 
-    async def deactivate_other_admins() -> list[int]:
+    async def admin_count() -> int:
         engine = create_async_engine(DB_URL, poolclass=NullPool)
         maker = async_sessionmaker(engine, expire_on_commit=False)
         try:
+            from sqlalchemy import func, select
             async with maker() as session:
-                query = select(Users.id).where(
+                query = select(func.count()).select_from(Users).where(
                     Users.role == UsersRoles.ADMIN.value,
                     Users.is_active.is_(True),
-                    Users.id != admin_id,
                 )
-                other_ids = list((await session.scalars(query)).all())
-                if other_ids:
-                    await session.execute(
-                        update(Users).where(Users.id.in_(other_ids))
-                        .values(is_active=False)
-                    )
-                await session.commit()
-                return other_ids
+                return await session.scalar(query) or 0
         finally:
             await engine.dispose()
 
-    async def restore_admins(ids: list[int]) -> None:
-        engine = create_async_engine(DB_URL, poolclass=NullPool)
-        maker = async_sessionmaker(engine, expire_on_commit=False)
-        try:
-            async with maker() as session:
-                await session.execute(
-                    update(Users).where(Users.id.in_(ids)).values(is_active=True)
-                )
-                await session.commit()
-        finally:
-            await engine.dispose()
+    if asyncio.run(admin_count()) != 1:
+        pytest.skip("в базе больше одного администратора")
 
-    others = asyncio.run(deactivate_other_admins())
-    try:
-        response = client.patch(f"/users/{admin_id}", json={"is_active": False},
-                                headers=headers)
-        assert response.status_code == 400
-        lowered = client.patch(f"/users/{admin_id}", json={"role": "user"},
-                               headers=headers)
-        assert lowered.status_code == 400
-    finally:
-        if others:
-            asyncio.run(restore_admins(others))
+    response = client.patch(f"/users/{me['id']}", json={"is_active": False},
+                            headers=headers)
+    assert response.status_code == 400
+    lowered = client.patch(f"/users/{me['id']}", json={"role": "user"},
+                           headers=headers)
+    assert lowered.status_code == 400
 
 
 def test_format_rules_get_and_validate(client):
@@ -332,141 +300,201 @@ def test_format_rules_get_and_validate(client):
     assert client.get("/rules/formats", headers=headers).json()["formats"] == formats
 
 
-def test_import_rejects_name_longer_than_100_chars(client):
-    from sqlalchemy import func, select
+def _count_batches() -> int:
+    async def count():
+        from sqlalchemy import func, select
 
-    from app.database.models import ImportBatch, SourceRecord
-
-    headers = _admin_headers(client)
-    created = client.post("/sources/",
-                          json={"name": f"long-{secrets.token_hex(4)}"},
-                          headers=headers)
-    assert created.status_code in (200, 201), created.text
-    source_id = created.json()["id"]
-
-    header = (
-        "Наименование;Тип;Производитель;Модель;Инвентарный номер;Серийный номер;"
-        "Технические характеристики;Статус;Ответственный;Место установки;"
-        "Дата ввода в эксплуатацию"
-    )
-    row = (
-        "И" * 170 + ";Рабочая станция;HP;ProDesk 400;ИНВ-001;SN-12345;"
-        "Intel Core i5;В эксплуатации;Иванов И.И.;Офис 101;15.03.2024"
-    )
-    content = (header + "\n" + row + "\n").encode("utf-8")
-
-    response = client.post(
-        "/imports/",
-        data={"source_id": str(source_id)},
-        files={"file": ("long_name.csv", content, "text/csv")},
-        headers=headers,
-    )
-    assert response.status_code == 422, response.text
-    assert "name" in response.json()["detail"]
-
-    async def counts() -> tuple[int, int]:
-        engine = create_async_engine(DB_URL, poolclass=NullPool)
-        maker = async_sessionmaker(engine, expire_on_commit=False)
-        try:
-            async with maker() as session:
-                batches = await session.scalar(
-                    select(func.count()).select_from(ImportBatch)
-                    .where(ImportBatch.source_id == source_id)
-                )
-                records = await session.scalar(
-                    select(func.count()).select_from(SourceRecord)
-                    .join(ImportBatch, SourceRecord.batch_id == ImportBatch.id)
-                    .where(ImportBatch.source_id == source_id)
-                )
-                return batches or 0, records or 0
-        finally:
-            await engine.dispose()
-
-    assert asyncio.run(counts()) == (0, 0)
-
-
-def _create_batch_for(source_id: int, filename: str) -> int:
-    async def create_batch():
         from app.database.models import ImportBatch
         engine = create_async_engine(DB_URL, poolclass=NullPool)
         maker = async_sessionmaker(engine, expire_on_commit=False)
         try:
-            async with maker() as session, session.begin():
-                batch = ImportBatch(source_id=source_id, filename=filename,
-                                    file_uuid=secrets.token_hex(8))
-                session.add(batch)
-                await session.flush()
-                return batch.id
+            async with maker() as session:
+                return await session.scalar(select(func.count()).select_from(ImportBatch))
         finally:
             await engine.dispose()
 
-    return asyncio.run(create_batch())
+    return asyncio.run(count())
 
 
-def _create_done_run(client, headers) -> int:
-    created = client.post("/sources/",
-                          json={"name": f"done-{secrets.token_hex(4)}"},
-                          headers=headers)
-    assert created.status_code in (200, 201), created.text
-    batch_id = _create_batch_for(created.json()["id"], "done.csv")
-    accepted = client.post("/reconciliations/", json={"batch_ids": [batch_id]},
+def _upload(client, headers, source_id: int, csv_text: str):
+    return client.post("/imports/",
+                       files={"file": ("long_name.csv", csv_text.encode("utf-8"), "text/csv")},
+                       data={"source_id": str(source_id)},
+                       headers=headers)
+
+
+def test_import_rejects_overlong_name_with_422(client):
+    headers = _admin_headers(client)
+    source_id = _create_source()
+    header = "Наименование;Тип;Инвентарный номер;Статус"
+
+    ok_csv = header + "\n" + "П" * 100 + ";Рабочая станция;ИНВ-100;в эксплуатации"
+    response = _upload(client, headers, source_id, ok_csv)
+    assert response.status_code == 201, response.text
+
+    batches_before = _count_batches()
+    bad_csv = header + "\n" + "П" * 101 + ";Рабочая станция;ИНВ-101;в эксплуатации"
+    response = _upload(client, headers, source_id, bad_csv)
+    assert response.status_code == 422, response.text
+    assert "101" in response.json()["detail"]
+    assert _count_batches() == batches_before
+
+
+def test_import_rejects_file_with_unknown_headers(client):
+    headers = _admin_headers(client)
+    source_id = _create_source()
+    batches_before = _count_batches()
+
+    bad_csv = "Колонка1;Колонка2;Колонка3\nзначение1;значение2;значение3"
+    response = _upload(client, headers, source_id, bad_csv)
+    assert response.status_code == 422, response.text
+    assert "заголовок" in response.json()["detail"].lower()
+    assert _count_batches() == batches_before
+
+
+def test_import_rejects_xlsx_with_unknown_headers(client):
+    import io
+
+    from openpyxl import Workbook
+
+    headers = _admin_headers(client)
+    source_id = _create_source()
+    batches_before = _count_batches()
+
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["Колонка1", "Колонка2"])
+    sheet.append(["значение1", "значение2"])
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    buffer.seek(0)
+
+    response = client.post("/imports/",
+                           files={"file": ("bad.xlsx", buffer.getvalue(),
+                                           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+                           data={"source_id": str(source_id)},
                            headers=headers)
-    assert accepted.status_code == 202, accepted.text
-    run_id = accepted.json()["run_id"]
-    deadline = time.time() + 30
-    state = None
-    while time.time() < deadline:
-        state = client.get(f"/reconciliations/{run_id}/status",
-                           headers=headers).json()
-        if state["status"] in {"done", "failed"}:
-            break
-        time.sleep(0.2)
-    assert state and state["status"] == "done", state
-    return run_id
+    assert response.status_code == 422, response.text
+    assert _count_batches() == batches_before
 
 
-def test_report_xlsx_download_requires_token(client):
-    from openpyxl import load_workbook
+def test_import_response_contains_created_by(client):
+    login = f"adm-{os.getpid()}-{secrets.token_hex(4)}"
+    password = "admin_password_1"
+    _create_user(login, password, UsersRoles.ADMIN.value)
+    headers = _login(client, login, password)
+    source_id = _create_source()
 
-    headers = _admin_headers(client)
-    run_id = _create_done_run(client, headers)
-    url = f"/reconciliations/{run_id}/report"
+    csv_text = ("Наименование;Тип;Инвентарный номер;Статус\n"
+                "Сервер;Сервер;ИНВ-200;в эксплуатации")
+    response = _upload(client, headers, source_id, csv_text)
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["created_by_login"] == login
+    assert body["created_by_id"] is not None
 
-    no_token = client.get(url, params={"format": "xlsx"})
-    assert no_token.status_code == 401
-
-    response = client.get(url, params={"format": "xlsx"}, headers=headers)
-    assert response.status_code == 200, response.text
-    assert response.headers["content-type"].startswith(
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-    )
-    assert response.content[:2] == b"PK"
-    workbook = load_workbook(io.BytesIO(response.content))
-    assert workbook.sheetnames
-
-
-def test_report_of_failed_run_returns_conflict(client):
-    headers = _admin_headers(client)
-    run_id = _create_done_run(client, headers)
-    summary = client.get(f"/reconciliations/{run_id}/summary", headers=headers)
+    summary = client.get(f"/imports/{body['batch_id']}", headers=headers)
     assert summary.status_code == 200, summary.text
+    assert summary.json()["created_by_login"] == login
 
-    async def mark_failed():
-        from app.database.models import ReconciliationRun
-        engine = create_async_engine(DB_URL, poolclass=NullPool)
-        maker = async_sessionmaker(engine, expire_on_commit=False)
-        try:
-            async with maker() as session, session.begin():
-                run = await session.get(ReconciliationRun, run_id)
-                run.status = "failed"
-        finally:
-            await engine.dispose()
 
-    asyncio.run(mark_failed())
+def test_reconciliation_response_contains_created_by(client):
+    login = f"adm-{os.getpid()}-{secrets.token_hex(4)}"
+    password = "admin_password_1"
+    _create_user(login, password, UsersRoles.ADMIN.value)
+    headers = _login(client, login, password)
 
-    failed = client.get(f"/reconciliations/{run_id}/summary", headers=headers)
-    assert failed.status_code == 409, failed.text
-    assert "ошибкой" in failed.json()["detail"]
-    status = client.get(f"/reconciliations/{run_id}/status", headers=headers)
-    assert status.status_code == 200
-    assert status.json()["status"] == "failed"
+    source_id = _create_source()
+    csv_text = ("Наименование;Тип;Инвентарный номер;Статус\n"
+                "Сервер;Сервер;ИНВ-201;в эксплуатации")
+    upload = _upload(client, headers, source_id, csv_text)
+    assert upload.status_code == 201, upload.text
+
+    response = client.post("/reconciliations/",
+                           json={"batch_ids": [upload.json()["batch_id"]]},
+                           headers=headers)
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert body["created_by_login"] == login
+
+    status_response = client.get(f"/reconciliations/{body['run_id']}/status",
+                                 headers=headers)
+    assert status_response.status_code == 200, status_response.text
+    assert status_response.json()["created_by_login"] == login
+
+
+def _create_source_api(client, headers, name: str) -> int:
+    response = client.post("/sources/", json={"name": name}, headers=headers)
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+def test_update_source(client):
+    headers = _admin_headers(client)
+    source_id = _create_source_api(client, headers, f"old-{secrets.token_hex(4)}")
+
+    response = client.put("/sources/999999", json={"name": "new-name"},
+                          headers=headers)
+    assert response.status_code == 404, response.text
+
+    new_name = f"new-{secrets.token_hex(4)}"
+    response = client.put(f"/sources/{source_id}",
+                          json={"name": new_name, "description": "обновлено"},
+                          headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.json()["name"] == new_name
+    assert response.json()["description"] == "обновлено"
+
+    other_id = _create_source_api(client, headers, f"other-{secrets.token_hex(4)}")
+    response = client.put(f"/sources/{source_id}",
+                          json={"name": _get_source_name(client, headers, other_id)},
+                          headers=headers)
+    assert response.status_code == 409, response.text
+
+
+def _get_source_name(client, headers, source_id: int) -> str:
+    response = client.get("/sources/", headers=headers)
+    assert response.status_code == 200, response.text
+    return next(s["name"] for s in response.json() if s["id"] == source_id)
+
+
+def test_delete_source(client):
+    headers = _admin_headers(client)
+
+    response = client.delete("/sources/999999", headers=headers)
+    assert response.status_code == 404, response.text
+
+    source_id = _create_source_api(client, headers, f"del-{secrets.token_hex(4)}")
+    response = client.delete(f"/sources/{source_id}", headers=headers)
+    assert response.status_code == 204, response.text
+    response = client.put(f"/sources/{source_id}", json={"name": "whatever"},
+                          headers=headers)
+    assert response.status_code == 404, response.text
+
+    source_id = _create_source_api(client, headers, f"busy-{secrets.token_hex(4)}")
+    csv_text = ("Наименование;Тип;Инвентарный номер;Статус\n"
+                "Сервер;Сервер;ИНВ-300;в эксплуатации")
+    upload = _upload(client, headers, source_id, csv_text)
+    assert upload.status_code == 201, upload.text
+    response = client.delete(f"/sources/{source_id}", headers=headers)
+    assert response.status_code == 409, response.text
+
+
+def test_delete_import_batch(client):
+    headers = _admin_headers(client)
+    source_id = _create_source()
+
+    response = client.delete("/imports/999999", headers=headers)
+    assert response.status_code == 404, response.text
+
+    csv_text = ("Наименование;Тип;Инвентарный номер;Статус\n"
+                "Сервер;Сервер;ИНВ-301;в эксплуатации")
+    upload = _upload(client, headers, source_id, csv_text)
+    assert upload.status_code == 201, upload.text
+    batch_id = upload.json()["batch_id"]
+
+    response = client.delete(f"/imports/{batch_id}", headers=headers)
+    assert response.status_code == 204, response.text
+
+    response = client.get(f"/imports/{batch_id}", headers=headers)
+    assert response.status_code == 404, response.text

@@ -8,6 +8,7 @@ from app.database.models.base import Base
 
 if TYPE_CHECKING:
     from app.database.models.imports import SourceRecord
+    from app.database.models.users import Users
 
 
 class Asset(Base):
@@ -34,5 +35,7 @@ class ReconciliationRun(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     started_at: Mapped[datetime] = mapped_column(server_default=func.now())
     status: Mapped[str] = mapped_column(String(20), default="running")
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
 
     assets: Mapped[list[Asset]] = relationship(back_populates="reconciliation_run")
+    created_by: Mapped["Users | None"] = relationship()

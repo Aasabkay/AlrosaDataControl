@@ -9,6 +9,7 @@ from app.database.models.base import Base
 
 if TYPE_CHECKING:
     from app.database.models.assets import Asset
+    from app.database.models.users import Users
 
 
 class Source(Base):
@@ -32,10 +33,12 @@ class ImportBatch(Base):
     filename: Mapped[str] = mapped_column(String(500))
     file_uuid: Mapped[str] = mapped_column(String(500))
     uploaded_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
 
     source: Mapped[Source] = relationship(back_populates="batches")
     raw_rows: Mapped[list["RawRow"]] = relationship(back_populates="batch")
     records: Mapped[list["SourceRecord"]] = relationship(back_populates="batch")
+    created_by: Mapped["Users | None"] = relationship()
 
 
 class RawRow(Base):
