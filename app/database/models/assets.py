@@ -2,6 +2,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from sqlalchemy import Float, ForeignKey, String, func
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.models.base import Base
@@ -36,6 +37,7 @@ class ReconciliationRun(Base):
     started_at: Mapped[datetime] = mapped_column(server_default=func.now())
     status: Mapped[str] = mapped_column(String(20), default="running")
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    batch_ids: Mapped[list[int] | None] = mapped_column(JSONB)
 
     assets: Mapped[list[Asset]] = relationship(back_populates="reconciliation_run")
     created_by: Mapped["Users | None"] = relationship()

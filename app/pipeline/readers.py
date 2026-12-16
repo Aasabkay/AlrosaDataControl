@@ -33,9 +33,20 @@ def detect_delimiter(text: str) -> str:
     else:
         return ","
 
-    counts = {d: header.count(d) for d in CANDIDATES}
+    counts = {d: _count_outside_quotes(header, d) for d in CANDIDATES}
     best = max(counts, key=counts.get)
     return best if counts[best] > 0 else ","
+
+
+def _count_outside_quotes(line: str, char: str) -> int:
+    in_quotes = False
+    count = 0
+    for symbol in line:
+        if symbol == '"':
+            in_quotes = not in_quotes
+        elif symbol == char and not in_quotes:
+            count += 1
+    return count
 
 def read_csv_rows(path: Path):
     encoding = detect_encoding(path)

@@ -1,3 +1,4 @@
+import math
 import time
 from collections import deque
 
@@ -35,7 +36,7 @@ def retry_after(key: str) -> int:
     window = _attempts.get(key)
     if not window:
         return LOGIN_WINDOW_SECONDS
-    return max(1, int(window[0] + LOGIN_WINDOW_SECONDS - _now()) + 1)
+    return max(1, math.ceil(window[0] + LOGIN_WINDOW_SECONDS - _now()))
 
 
 def register_failure(key: str) -> None:

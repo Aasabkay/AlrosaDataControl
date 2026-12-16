@@ -48,6 +48,10 @@ def parse_file(path: Path, source_id: int, batch_id: int, rules: Rules):
     for index, column in enumerate(header[:header_len]):
         field = rules.column_field(column)
         if field:
+            if field in field_map.values():
+                rows_iter.close()
+                raise ValueError(
+                    f"Колонка «{column}» распознана в шапке несколько раз")
             field_map[index] = field
 
     if not field_map:
@@ -55,7 +59,7 @@ def parse_file(path: Path, source_id: int, batch_id: int, rules: Rules):
         # а эндпоинт после этой ошибки удаляет файл с диска
         rows_iter.close()
         raise ValueError(
-            "Ни один заголовок не распознан: проверьте названия колонок "
+            "Ни один из заголовков не распознан: проверьте названия колонок "
             "(ожидаются, например: Наименование, Тип, Инвентарный номер)")
 
     for chunk in _chunked(rows_iter, CHUNK_SIZE):

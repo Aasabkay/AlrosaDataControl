@@ -76,15 +76,18 @@ async def save_import(session: AsyncSession, batch_id: int, path: Path,
         for ref in issue.refs:
             reason_by_row.setdefault(ref.row_number, issue.code)
 
-    for row_number, cells in read_rows(path):
-        if row_number == 1:
-            continue
-        rows_total += 1
-        status = "accepted" if row_number in accepted_rows else "rejected"
-        reason = reason_by_row.get(row_number)
-        session.add(RawRow(batch_id=batch_id, row_number=row_number,
-                           cells=cells, status=status,
-                           reject_reason=str(reason) if reason else None))
+    rows = read_rows(path)
+    try:
+        next(rows, None)  # первая непустая строка - шапка, независимо от её номера
+        for row_number, cells in rows:
+            rows_total += 1
+            status = "accepted" if row_number in accepted_rows else "rejected"
+            reason = reason_by_row.get(row_number)
+            session.add(RawRow(batch_id=batch_id, row_number=row_number,
+                               cells=cells, status=status,
+                               reject_reason=str(reason) if reason else None))
+    finally:
+        rows.close()
 
     for record in result.records:
         session.add(SourceRecord(

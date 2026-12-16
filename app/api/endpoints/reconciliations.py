@@ -29,15 +29,15 @@ from app.database.repositories.reconciliations import (create_run, get_run,
                                                        load_run_assets,
                                                        load_run_issues,
                                                        record_from_db,
-                                                       save_run)
+                                                       save_run,
+                                                       used_batch_ids)
 from app.pipeline.classifier import classify_issues
 from app.pipeline.detectors import run_detectors
 from app.pipeline.matcher import match_records
 from app.pipeline.report import Report, ReportMeta, build_report, write_report_xlsx
 from app.pipeline.runner import PipelineResult
 
-reconciliations_router = APIRouter(prefix="/reconciliations", tags=["Сверка активов"],
-                                   dependencies=[roleDepends])
+reconciliations_router = APIRouter(prefix="/reconciliations", tags=["Сверка активов"])
 
 REPORT_CACHE_SIZE = 4
 _report_cache: OrderedDict[int, Report] = OrderedDict()
@@ -50,6 +50,8 @@ def _parse_period(value: str | None) -> date | None:
         return None
     try:
         day, month, year = value.split(".")
+        if len(year) != 4:
+            raise ValueError("Год должен быть из четырёх цифр")
         return date(int(year), int(month), int(day))
     except (ValueError, AttributeError):
         try:
@@ -128,6 +130,7 @@ async def _execute_run(run_id: int, batch_ids: list[int],
             if run is None:
                 return
             run.status = "running"
+            run.batch_ids = list(batch_ids)
             await session.commit()
 
             batches = await load_batches(session, batch_ids)
@@ -187,7 +190,8 @@ def _launch_run(run_id: int, batch_ids: list[int], source_ids: set[int]) -> None
 
 @reconciliations_router.post("/", status_code=status.HTTP_202_ACCEPTED,
                              response_model=ReconciliationAcceptedSchema,
-                             summary="Запустить сверку по загрузкам (фоновая)")
+                             summary="Запустить сверку по загрузкам (фоновая)",
+                             dependencies=[roleDepends])
 async def run_reconciliation(session: sessionDepends,
                              payload: ReconciliationInputSchema,
                              current_user: Users = Depends(get_current_user)):
@@ -200,8 +204,16 @@ async def run_reconciliation(session: sessionDepends,
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                             detail=f"Загрузки не найдены: {missing}")
 
+    used = await used_batch_ids(session, batch_ids)
+    if used:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(f"Загрузки уже использованы в сверке: {used}. "
+                    "Для повторной сверки загрузите файлы заново"))
+
     source_ids = {batch.source.id for batch in batches}
-    run = await create_run(session, status="pending", created_by_id=current_user.id)
+    run = await create_run(session, status="pending", created_by_id=current_user.id,
+                           batch_ids=batch_ids)
     await session.commit()
     await session.refresh(run)
 
@@ -214,7 +226,8 @@ async def run_reconciliation(session: sessionDepends,
 
 @reconciliations_router.get("/{run_id}/status", status_code=status.HTTP_200_OK,
                             response_model=ReconciliationStatusSchema,
-                            summary="Статус фоновой сверки")
+                            summary="Статус фоновой сверки",
+                            dependencies=[Depends(get_current_user)])
 async def get_reconciliation_status(session: sessionDepends, run_id: int):
     run = await get_run(session, run_id)
     if run is None:
@@ -273,7 +286,8 @@ async def _load_report(session, run_id: int, use_cache: bool = True,
 
 
 @reconciliations_router.get("/", status_code=status.HTTP_200_OK,
-                            summary="Список прогонов сверки (свежие первыми)")
+                            summary="Список прогонов сверки (свежие первыми)",
+                            dependencies=[Depends(get_current_user)])
 async def list_reconciliations(session: sessionDepends):
     query = (select(ReconciliationRun)
              .options(selectinload(ReconciliationRun.created_by))
@@ -289,7 +303,8 @@ async def list_reconciliations(session: sessionDepends):
 
 
 @reconciliations_router.get("/{run_id}/summary", status_code=status.HTTP_200_OK,
-                            summary="Сводка по сверке без списков активов и ошибок")
+                            summary="Сводка по сверке без списков активов и ошибок",
+                            dependencies=[Depends(get_current_user)])
 async def get_reconciliation_summary(session: sessionDepends, run_id: int):
     report = await _load_report(session, run_id)
     return {
@@ -302,7 +317,8 @@ async def get_reconciliation_summary(session: sessionDepends, run_id: int):
 
 @reconciliations_router.get("/{run_id}/assets/{asset_key}",
                             status_code=status.HTTP_200_OK,
-                            summary="Карточка актива: значения по источникам и diff")
+                            summary="Карточка актива: значения по источникам и diff",
+                            dependencies=[Depends(get_current_user)])
 async def get_reconciliation_asset(session: sessionDepends,
                                    run_id: int, asset_key: str):
     report = await _load_report(session, run_id)
@@ -328,13 +344,15 @@ async def get_reconciliation_asset(session: sessionDepends,
 
 @reconciliations_router.get("/{run_id}", status_code=status.HTTP_200_OK,
                             response_model=Report,
-                            summary="Отчёт по сверке (JSON, как в tools/openapi.json)")
+                            summary="Отчёт по сверке (JSON, как в tools/openapi.json)",
+                            dependencies=[Depends(get_current_user)])
 async def get_reconciliation_report(session: sessionDepends, run_id: int):
     return await _load_report(session, run_id)
 
 
 @reconciliations_router.get("/{run_id}/report", status_code=status.HTTP_200_OK,
-                            summary="Отчёт в выбранном формате: json или xlsx")
+                            summary="Отчёт в выбранном формате: json или xlsx",
+                            dependencies=[Depends(get_current_user)])
 async def download_reconciliation_report(session: sessionDepends, run_id: int,
                                          format: str = "json",
                                          organization: str | None = None,
@@ -369,7 +387,8 @@ async def download_reconciliation_report(session: sessionDepends, run_id: int,
 
 
 @reconciliations_router.get("/{run_id}/assets", status_code=status.HTTP_200_OK,
-                            summary="Таблица активов сверки")
+                            summary="Таблица активов сверки",
+                            dependencies=[Depends(get_current_user)])
 async def list_reconciliation_assets(session: sessionDepends, run_id: int,
                                      limit: int | None = Query(default=None, ge=1, le=1000),
                                      offset: int = Query(default=0, ge=0)):
@@ -385,7 +404,8 @@ async def list_reconciliation_assets(session: sessionDepends, run_id: int,
 
 
 @reconciliations_router.get("/{run_id}/issues", status_code=status.HTTP_200_OK,
-                            summary="Ошибки сверки с фильтрами")
+                            summary="Ошибки сверки с фильтрами",
+                            dependencies=[Depends(get_current_user)])
 async def list_reconciliation_issues(session: sessionDepends, run_id: int,
                                      category: str | None = None,
                                      severity: str | None = None,
@@ -412,7 +432,8 @@ async def list_reconciliation_issues(session: sessionDepends, run_id: int,
 
 
 @reconciliations_router.get("/{run_id}/issues/page", status_code=status.HTTP_200_OK,
-                            summary="Ошибки сверки с фильтрами и постраничной выдачей")
+                            summary="Ошибки сверки с фильтрами и постраничной выдачей",
+                            dependencies=[Depends(get_current_user)])
 async def page_reconciliation_issues(session: sessionDepends, run_id: int,
                                      category: str | None = None,
                                      severity: str | None = None,
