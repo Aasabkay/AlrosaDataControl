@@ -59,25 +59,26 @@ async def create_run(session: AsyncSession, status: str = "done") -> Reconciliat
 async def save_run(session: AsyncSession, run: ReconciliationRun,
                    groups: list[AssetGroup], issues: list[Issue],
                    record_map: dict[tuple[int, int], SourceRecord]) -> dict:
-    assets_total = 0
-    for group in groups:
-        asset = Asset(
+    assets = [
+        Asset(
             asset_key=group.asset_key,
             match_status=str(group.match_status),
             match_method=str(group.match_method) if group.match_method else None,
             match_score=group.match_score,
             reconciliation_run_id=run.id,
         )
-        session.add(asset)
-        await session.flush()
-        assets_total += 1
+        for group in groups
+    ]
+    session.add_all(assets)
+    await session.flush()
 
+    for asset, group in zip(assets, groups, strict=True):
         for record in group.records:
             db_record = record_map.get((record.ref.batch_id, record.ref.row_number))
             if db_record is not None:
                 db_record.asset_id = asset.id
 
-    issues_total = 0
+    db_issues = []
     for issue in issues:
         db_issue = DbIssue(
             code=str(issue.code),
@@ -92,10 +93,10 @@ async def save_run(session: AsyncSession, run: ReconciliationRun,
             IssueRef(batch_id=ref.batch_id, row_number=ref.row_number)
             for ref in issue.refs
         ]
-        session.add(db_issue)
-        issues_total += 1
+        db_issues.append(db_issue)
+    session.add_all(db_issues)
 
-    return {"assets_total": assets_total, "issues_total": issues_total}
+    return {"assets_total": len(assets), "issues_total": len(db_issues)}
 
 
 async def get_run(session: AsyncSession, run_id: int) -> ReconciliationRun | None:

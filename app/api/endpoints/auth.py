@@ -5,8 +5,9 @@ from starlette import status
 
 from app.api import rate_limit
 from app.api.dependencies import sessionDepends
-from app.api.helpers import hash_password, verify_password, create_access_token
-from app.api.schemas import UserRegister, Token
+from app.api.helpers import (create_access_token, get_current_user,
+                             hash_password, verify_password)
+from app.api.schemas import Token, UserOut, UserRegister
 from app.config import (ALLOW_SELF_REGISTRATION, LOGIN_MAX_LENGTH,
                        PASSWORD_MAX_LENGTH)
 from app.database.models import Users
@@ -14,6 +15,7 @@ from app.database.models.users import UsersRoles
 from app.database.repositories.users import check_user_exists, add_user, get_user
 
 auth_router = APIRouter()
+REGISTER_CONFLICT_DETAIL = "Не удалось создать пользователя"
 
 @auth_router.post("/register", status_code=status.HTTP_201_CREATED)
 async def register_user(user_data: UserRegister, session: sessionDepends):
@@ -24,7 +26,8 @@ async def register_user(user_data: UserRegister, session: sessionDepends):
         )
 
     if await check_user_exists(session, user_data.login):
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="User already exists") from None
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail=REGISTER_CONFLICT_DETAIL) from None
 
     hashed_pass = hash_password(user_data.password)
     user = Users(login=user_data.login, hashed_password=hashed_pass, role=UsersRoles.USER.value)
@@ -34,9 +37,15 @@ async def register_user(user_data: UserRegister, session: sessionDepends):
     except IntegrityError:
         await session.rollback()
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail="User already exists") from None
+            status_code=status.HTTP_409_CONFLICT,
+            detail=REGISTER_CONFLICT_DETAIL) from None
 
     return {"user_id": user_id, "user_role": user_role}
+
+@auth_router.get("/me", status_code=status.HTTP_200_OK, response_model=UserOut)
+async def me(current_user: Users = Depends(get_current_user)):
+    return current_user
+
 
 @auth_router.post("/login", status_code=status.HTTP_200_OK, response_model=Token)
 async def login(session: sessionDepends, form_data: OAuth2PasswordRequestForm = Depends()):

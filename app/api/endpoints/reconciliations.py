@@ -45,13 +45,15 @@ def _parse_period(value: str | None) -> date | None:
         return None
     try:
         day, month, year = value.split(".")
-        return date(int(year), int(month), int(day))
+        if len(year) == 4:
+            return date(int(year), int(month), int(day))
     except (ValueError, AttributeError):
-        try:
-            return date.fromisoformat(value)
-        except ValueError:
-            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                                detail=f"Дата {value!r} должна быть в формате ДД.ММ.ГГГГ") from None
+        pass
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                            detail=f"Дата {value!r} должна быть в формате ДД.ММ.ГГГГ") from None
 
 
 def _build_meta(run, organization: str | None = None,
@@ -121,8 +123,10 @@ async def _execute_run(run_id: int, batch_ids: list[int],
                 for batch in batches
                 for record in batch.records
             ]
-            groups = match_records(records)
-            issues = run_detectors(groups, expected_source_ids=source_ids)
+            groups = await asyncio.to_thread(match_records, records)
+            issues = await asyncio.to_thread(
+                run_detectors, groups, expected_source_ids=source_ids
+            )
             record_map = {
                 (record.batch_id, record.row_number): record
                 for batch in batches
@@ -179,6 +183,14 @@ async def get_reconciliation_status(session: sessionDepends, run_id: int):
     if run is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                             detail=f"Сверка с run_id {run_id} не найдена")
+    if run.status == "done":
+        report = await _load_report(session, run.id)
+        return ReconciliationStatusSchema(
+            run_id=run.id,
+            status=run.status,
+            assets_total=report.summary.assets_total,
+            issues_total=report.summary.issues_total,
+        )
     return ReconciliationStatusSchema(run_id=run.id, status=run.status)
 
 

@@ -26,7 +26,7 @@ for key in DB_USER DB_PASSWORD DB_NAME; do read_env "$key"; done
 mkdir -p "$BACKUP_DIR"
 
 echo "[$(date '+%F %T')] дамп БД $DB_NAME"
-docker compose -f "$COMPOSE_FILE" exec -T db \
+docker compose -f "$COMPOSE_FILE" exec -T -e PGPASSWORD db \
     pg_dump -U "$DB_USER" -d "$DB_NAME" --clean --if-exists \
         --no-owner --no-privileges \
     | gzip -9 > "$BACKUP_DIR/alrosa_db_$STAMP.sql.gz"

@@ -263,14 +263,17 @@ def sanitize_cell(value):
         char for char in value
         if char in "\t\n\r" or ord(char) >= 32
     )
-    cleaned = cleaned[:MAX_CELL_LENGTH]
-    if cleaned.startswith(FORMULA_PREFIXES):
-        return "'" + cleaned
-    return cleaned
+    return cleaned[:MAX_CELL_LENGTH]
 
 
 def _append(sheet, row) -> None:
     sheet.append([sanitize_cell(value) for value in row])
+    for cell in sheet[sheet.max_row]:
+        if cell.data_type == "f" or (
+            isinstance(cell.value, str) and cell.value.startswith(FORMULA_PREFIXES)
+        ):
+            cell.data_type = "s"
+            cell.quotePrefix = True
 
 
 def _append_section(sheet, title: str, rows: list[tuple]) -> None:

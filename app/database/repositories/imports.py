@@ -8,6 +8,7 @@ from sqlalchemy.orm import selectinload
 from app.database.models import (ImportBatch, Issue, IssueRef, RawRow, Source,
                                  SourceRecord)
 from app.domain.schemas import IssueCode, ParseResult
+from app.pipeline.limits import FIELD_LIMITS
 from app.pipeline.readers import read_rows
 
 EXCLUDED_CODES = {
@@ -16,19 +17,6 @@ EXCLUDED_CODES = {
     IssueCode.NO_PARENT, IssueCode.DUP_IN_SOURCE,
 }
 
-FIELD_LIMITS = {
-    "inventory_number": 50,
-    "serial_number": 100,
-    "name": 300,
-    "asset_type": 100,
-    "category": 20,
-    "manufacturer": 200,
-    "model": 200,
-    "status": 50,
-    "status_raw": 100,
-    "responsible_person": 200,
-    "location": 500,
-}
 
 
 def _clip(value, limit: int):

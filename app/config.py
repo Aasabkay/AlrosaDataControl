@@ -17,8 +17,8 @@ ALLOW_SELF_REGISTRATION = os.getenv("ALLOW_SELF_REGISTRATION", "false").strip().
 }
 LOGIN_MAX_ATTEMPTS = int(os.getenv("LOGIN_MAX_ATTEMPTS", "5"))
 LOGIN_WINDOW_SECONDS = int(os.getenv("LOGIN_WINDOW_SECONDS", "60"))
-LOGIN_MAX_LENGTH = 100
-PASSWORD_MAX_LENGTH = 128
+LOGIN_MAX_LENGTH = 200
+PASSWORD_MAX_LENGTH = 100
 
 REPORT_ORGANIZATION = os.getenv("REPORT_ORGANIZATION", "")
 REPORT_RESPONSIBLE = os.getenv("REPORT_RESPONSIBLE", "")
@@ -33,8 +33,10 @@ REPORT_COMMISSION = [
 WEAK_SECRETS = {
     "", "secret", "jwt_secret", "changeme", "change-me",
     "change_me", "test", "password", "123456",
+    "change_me_local_secret_0123456789",
+    "change_me_generate_a_random_64_hex_string",
 }
-MIN_SECRET_LENGTH = 16
+MIN_SECRET_LENGTH = 32
 
 
 def validate_config() -> None:

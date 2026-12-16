@@ -72,8 +72,8 @@ class ReconciliationOutputSchema(BaseModel):
     issues_total: int
 
 class UserRegister(BaseModel):
-    login: str = Field(min_length=1, max_length=100)
-    password: str = Field(min_length=8, max_length=128)
+    login: str = Field(min_length=1, max_length=200)
+    password: str = Field(min_length=8, max_length=100)
 
     @field_validator("login", "password")
     @classmethod
@@ -115,7 +115,7 @@ class UserUpdate(BaseModel):
 
 
 class PasswordReset(BaseModel):
-    password: str = Field(min_length=8, max_length=128)
+    password: str = Field(min_length=8, max_length=100)
 
     @field_validator("password")
     @classmethod
@@ -133,5 +133,7 @@ class ReconciliationAcceptedSchema(BaseModel):
 class ReconciliationStatusSchema(BaseModel):
     run_id: int
     status: str
+    assets_total: int | None = None
+    issues_total: int | None = None
 
 
