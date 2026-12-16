@@ -135,5 +135,3 @@ class ReconciliationStatusSchema(BaseModel):
     status: str
     assets_total: int | None = None
     issues_total: int | None = None
-
-

@@ -45,4 +45,3 @@ def validate_config() -> None:
             "JWT_SECRET не задан или слишком простой: нужен минимум "
             f"{MIN_SECRET_LENGTH} символов случайной строки в переменной JWT_SECRET"
         )
-

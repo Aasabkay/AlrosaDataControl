@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Восстановление AlrosaDataControl из бэкапа tools/backup.sh.
-# Запуск: tools/restore.sh /opt/alrosa-backups/alrosa_db_20261210_030000.sql.gz
-# Скрипт перезаписывает текущую БД: перед запуском сделайте свежий бэкап.
 set -euo pipefail
 
 COMPOSE_FILE="${COMPOSE_FILE:-deploy/docker-compose.prod.yml}"
@@ -26,7 +23,6 @@ for key in DB_USER DB_PASSWORD DB_NAME; do read_env "$key"; done
 : "${DB_USER:?DB_USER не задан}"
 : "${DB_NAME:?DB_NAME не задан}"
 : "${DB_PASSWORD:?DB_PASSWORD не задан}"
-# docker compose exec передаёт значение из окружения, пароль не попадает в argv
 export PGPASSWORD="$DB_PASSWORD"
 
 gzip -t "$DB_DUMP"

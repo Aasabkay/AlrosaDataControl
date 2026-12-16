@@ -1,4 +1,3 @@
-
 from pathlib import Path
 
 import asyncio
@@ -18,7 +17,6 @@ EXCLUDED_CODES = {
     IssueCode.NAME_CONFLICT, IssueCode.INVENTORY_CONFLICT,
     IssueCode.NO_PARENT, IssueCode.DUP_IN_SOURCE,
 }
-
 
 
 def _clip(value, limit: int):

@@ -1,8 +1,3 @@
-"""source.name and source_record.name to 100 chars
-
-Revision ID: f1a2b3c4d5e6
-Revises: e7f8a9b0c1d2
-"""
 from typing import Sequence, Union
 
 import sqlalchemy as sa

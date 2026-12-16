@@ -76,5 +76,3 @@ def load_rules(rules_dir: Path = Path(__file__).resolve().parent) -> Rules:
 
     return Rules(columns=parsed_columns, statuses=parsed_statuses,
                  asset_types=parsed_asset_types, formats=parsed_formats)
-
-

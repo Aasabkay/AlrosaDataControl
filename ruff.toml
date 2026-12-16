@@ -1,6 +1,5 @@
 target-version = "py312"
 line-length = 100
-# alembic-шаблоны используют Union и Sequence из шаблона генератора; CI их не линтует
 extend-exclude = ["alembic"]
 
 [lint]
